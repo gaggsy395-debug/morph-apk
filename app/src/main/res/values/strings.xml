@@ -1,0 +1,26 @@
+<resources>
+    <string name="app_name">MORPH</string>
+    <string name="tagline">Your music. Your space.</string>
+    <string name="empty_state_title">Your music belongs here.</string>
+    <string name="empty_state_action">Choose Music Folder</string>
+    <string name="settings_cd">Settings</string>
+    <string name="play_cd">Play</string>
+    <string name="pause_cd">Pause</string>
+    <string name="previous_cd">Previous track</string>
+    <string name="next_cd">Next track</string>
+    <string name="shuffle_cd">Shuffle</string>
+    <string name="magic_shuffle_cd">Magic Shuffle</string>
+    <string name="repeat_cd">Repeat</string>
+    <string name="artwork_cd">Album artwork</string>
+    <string name="close_cd">Close</string>
+    <string name="search_cd">Search library</string>
+    <string name="search_placeholder">Search songs, artists, albums…</string>
+    <string name="search_clear_cd">Clear search</string>
+    <string name="search_empty_library">Choose a music folder to search your tracks.</string>
+    <string name="search_no_matches">No matching tracks found.</string>
+    <string name="favorite_add_cd">Add to favorites</string>
+    <string name="favorite_remove_cd">Remove from favorites</string>
+    <string name="favorites_empty_title">No favorites yet</string>
+    <string name="favorites_empty_subtitle">Long-press a card or tap a heart to save tracks here.</string>
+    <string name="favorites_show_all_action">Show All Tracks</string>
+</resources>

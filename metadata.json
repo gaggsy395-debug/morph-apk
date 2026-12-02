@@ -1,0 +1,6 @@
+{
+  "name": "MORPH",
+  "description": "A visually immersive, customizable single-page local music player with a 3D perspective carousel and liquid-glass interface.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

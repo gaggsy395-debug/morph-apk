@@ -1,0 +1,107 @@
+package com.example
+
+import com.example.core.utilities.TimeFormatter
+import com.example.domain.models.CarouselSettings
+import com.example.domain.models.Song
+import com.example.domain.models.ThemeConfig
+import com.example.domain.models.ThemePresets
+import com.example.playback.queue.MagicShuffleEngine
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.random.Random
+
+class MorphThemeAndFormatterTest {
+
+    @Test
+    fun `time formatter formats zero, minutes, and hours`() {
+        assertEquals("0:00", TimeFormatter.formatDuration(0L))
+        assertEquals("0:42", TimeFormatter.formatDuration(42_000L))
+        assertEquals("3:05", TimeFormatter.formatDuration(185_000L))
+        assertEquals("1:02:09", TimeFormatter.formatDuration(3_729_000L))
+    }
+
+    @Test
+    fun `theme sanitization clamps out of range carousel values`() {
+        val extreme = ThemeConfig(
+            name = "   ",
+            carousel = CarouselSettings(
+                cardWidthFraction = 5.0f,
+                rotationAngleDeg = 999f,
+                visibleCardCount = 99
+            )
+        ).sanitized()
+
+        assertEquals("Custom Theme", extreme.name)
+        assertTrue(extreme.carousel.cardWidthFraction <= 0.58f)
+        assertTrue(extreme.carousel.rotationAngleDeg <= 52f)
+        assertEquals(7, extreme.carousel.visibleCardCount)
+    }
+
+    @Test
+    fun `all six built-in theme presets have unique ids`() {
+        val ids = ThemePresets.all.map { it.id }.toSet()
+        assertEquals(6, ThemePresets.all.size)
+        assertEquals(6, ids.size)
+    }
+
+    @Test
+    fun `magic shuffle keeps anchor first, preserves all tracks, and separates artists`() {
+        val songs = listOf(
+            Song("1", "uri://1", "Song 1", "Artist A", "Album 1", 200_000L, genre = "Electronic"),
+            Song("2", "uri://2", "Song 2", "Artist A", "Album 1", 205_000L, genre = "Electronic"),
+            Song("3", "uri://3", "Song 3", "Artist A", "Album 1", 210_000L, genre = "Electronic"),
+            Song("4", "uri://4", "Song 4", "Artist B", "Album 2", 195_000L, genre = "Ambient"),
+            Song("5", "uri://5", "Song 5", "Artist B", "Album 2", 200_000L, genre = "Ambient"),
+            Song("6", "uri://6", "Song 6", "Artist C", "Album 3", 215_000L, genre = "Electronic"),
+            Song("7", "uri://7", "Song 7", "Artist D", "Album 4", 190_000L, genre = "Indie")
+        )
+
+        val curated = MagicShuffleEngine.curate(
+            library = songs,
+            anchorSongId = "1",
+            random = Random(1234)
+        )
+
+        assertEquals("1", curated.first().id)
+        assertEquals(songs.map { it.id }.toSet(), curated.map { it.id }.toSet())
+        assertEquals(songs.size, curated.size)
+        // With 4 distinct artists, consecutive tracks should not clump on the same artist
+        for (i in 0 until curated.lastIndex) {
+            assertNotEquals(curated[i].artist, curated[i + 1].artist)
+        }
+    }
+
+    @Test
+    fun `dynamic theme resolver adapts colors when dynamic artwork mode is enabled`() {
+        val base = ThemePresets.MidnightGlass
+        val song = Song(
+            id = "s1",
+            contentUri = "uri://s1",
+            title = "Blinding Lights",
+            artist = "The Weeknd",
+            album = "After Hours",
+            durationMs = 200_000L,
+            dominantColor = 0xFF3A1A04L,
+            accentColor = 0xFFFFB03BL,
+            mutedColor = 0xFF7D4512L
+        )
+
+        val morphed = com.example.core.design.DynamicThemeResolver.resolveColors(base, song)
+        assertNotEquals(base.colors.activeAccent, morphed.activeAccent)
+        assertNotEquals(base.colors.glassSurface, morphed.glassSurface)
+
+        val fixedTheme = ThemePresets.Crimson
+        val unchanged = com.example.core.design.DynamicThemeResolver.resolveColors(fixedTheme, song)
+        assertEquals(fixedTheme.colors, unchanged)
+
+        val disabledAdaptive = base.copy(
+            background = base.background.copy(adaptiveSongTheme = false)
+        )
+        assertEquals(
+            disabledAdaptive.colors,
+            com.example.core.design.DynamicThemeResolver.resolveColors(disabledAdaptive, song)
+        )
+    }
+}

@@ -1,0 +1,168 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.dp
+import com.example.domain.models.ThemeConfig
+import com.example.domain.models.VisualizerStyle
+import com.example.playback.visualizer.AudioSpectrumBus
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+@Composable
+fun AudioVisualizer(
+    theme: ThemeConfig,
+    isPlaying: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val style = theme.visualizer.style
+    if (style == VisualizerStyle.DISABLED) return
+
+    val frame by AudioSpectrumBus.frames.collectAsState()
+    val sensitivity = theme.visualizer.sensitivity
+    val reducedMotion = theme.behavior.reducedMotion
+    val primary = theme.colors.primaryTextColor
+    val accent = theme.colors.activeAccentColor
+    val idleColor = theme.colors.secondaryTextColor.copy(alpha = 0.48f)
+
+    Canvas(
+        modifier = modifier.size(width = 38.dp, height = 22.dp)
+    ) {
+        val w = size.width
+        val h = size.height
+        val centerY = h / 2f
+
+        val activeSignal = isPlaying && !reducedMotion && frame.isActive
+        val barColor = if (isPlaying) accent.copy(alpha = 0.92f) else idleColor
+
+        when (style) {
+            VisualizerStyle.WAVEFORM -> {
+                val envelope = floatArrayOf(0.15f, 0.28f, 0.54f, 0.82f, 1.0f, 0.74f, 0.94f, 0.60f, 0.34f, 0.16f)
+                val count = envelope.size
+                val barW = 1.8.dp.toPx()
+                val gap = (w - count * barW) / (count - 1).coerceAtLeast(1)
+                val waveformColor = if (isPlaying) primary.copy(alpha = 0.92f) else idleColor
+                for (i in 0 until count) {
+                    val env = envelope[i]
+                    val modulated = if (activeSignal) {
+                        val bandIdx = (i * frame.bands.size / count).coerceIn(0, frame.bands.lastIndex)
+                        val waveIdx = (i * frame.waveform.size / count).coerceIn(0, frame.waveform.lastIndex)
+                        val energy = (frame.bands[bandIdx] * 0.55f + kotlin.math.abs(frame.waveform[waveIdx]) * 0.45f + frame.rms * 0.35f) * sensitivity
+                        (env * (0.48f + energy.coerceIn(0f, 0.75f))).coerceIn(0.12f, 1f)
+                    } else if (isPlaying) {
+                        (env * 0.75f).coerceIn(0.14f, 0.95f)
+                    } else {
+                        (env * 0.58f).coerceIn(0.12f, 0.8f)
+                    }
+                    val barH = (h * modulated).coerceAtLeast(barW)
+                    val x = i * (barW + gap)
+                    drawRoundRect(
+                        color = waveformColor,
+                        topLeft = Offset(x, centerY - barH / 2f),
+                        size = Size(barW, barH),
+                        cornerRadius = CornerRadius(barW / 2f, barW / 2f)
+                    )
+                }
+            }
+
+            VisualizerStyle.FREQUENCY_BARS -> {
+                val count = 10
+                val barW = 2.3.dp.toPx()
+                val gap = (w - count * barW) / (count - 1).coerceAtLeast(1)
+                for (i in 0 until count) {
+                    val bandIdx = (i * frame.bands.size / count).coerceIn(0, frame.bands.lastIndex)
+                    val level = if (activeSignal) {
+                        (frame.bands[bandIdx] * sensitivity).coerceIn(0.12f, 1f)
+                    } else if (isPlaying) {
+                        0.22f
+                    } else {
+                        0.10f
+                    }
+                    val barH = (h * level).coerceAtLeast(2.5.dp.toPx())
+                    val x = i * (barW + gap)
+                    drawRoundRect(
+                        color = barColor,
+                        topLeft = Offset(x, h - barH),
+                        size = Size(barW, barH),
+                        cornerRadius = CornerRadius(barW / 2f, barW / 2f)
+                    )
+                }
+            }
+
+            VisualizerStyle.OSCILLOSCOPE -> {
+                val path = Path()
+                val pts = frame.waveform
+                val count = pts.size.coerceAtLeast(2)
+                for (i in 0 until count) {
+                    val x = w * (i / (count - 1f))
+                    val amp = if (activeSignal) (pts[i] * sensitivity).coerceIn(-1f, 1f) else 0f
+                    val y = centerY + amp * (h * 0.44f)
+                    if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                }
+                drawPath(
+                    path = path,
+                    color = barColor,
+                    style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+
+            VisualizerStyle.MINIMAL_PULSE -> {
+                val radius = if (activeSignal) {
+                    (h * 0.16f + frame.rms * sensitivity * h * 0.28f).coerceIn(3.dp.toPx(), h * 0.45f)
+                } else {
+                    h * 0.20f
+                }
+                drawCircle(
+                    color = barColor.copy(alpha = 0.25f),
+                    radius = (radius * 1.45f).coerceAtMost(h * 0.48f),
+                    center = Offset(w * 0.5f, centerY)
+                )
+                drawCircle(
+                    color = barColor,
+                    radius = radius,
+                    center = Offset(w * 0.5f, centerY)
+                )
+            }
+
+            VisualizerStyle.CIRCULAR_SPECTRUM -> {
+                val cx = w * 0.5f
+                val cy = centerY
+                val innerR = h * 0.22f
+                val count = 12
+                for (i in 0 until count) {
+                    val angle = (2.0 * PI * i / count).toFloat()
+                    val bandIdx = (i * frame.bands.size / count).coerceIn(0, frame.bands.lastIndex)
+                    val len = if (activeSignal) {
+                        (frame.bands[bandIdx] * sensitivity * h * 0.24f).coerceIn(2.dp.toPx(), h * 0.25f)
+                    } else {
+                        2.dp.toPx()
+                    }
+                    val sx = cx + cos(angle) * innerR
+                    val sy = cy + sin(angle) * innerR
+                    val ex = cx + cos(angle) * (innerR + len)
+                    val ey = cy + sin(angle) * (innerR + len)
+                    drawLine(
+                        color = barColor,
+                        start = Offset(sx, sy),
+                        end = Offset(ex, ey),
+                        strokeWidth = 1.5.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+
+            VisualizerStyle.DISABLED -> Unit
+        }
+    }
+}

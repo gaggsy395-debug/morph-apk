@@ -1,0 +1,1268 @@
+# MASTER DEVELOPMENT PROMPT — MORPH ANDROID MUSIC PLAYER
+
+## 1. Project overview
+
+Develop a fully functional, native Android music player named **MORPH**.
+
+MORPH is not a conventional music player. It is a visually immersive, premium, single-page, customizable local music player where the user's music collection becomes the interface itself.
+
+The application's primary selling point is its extraordinary visual design.
+
+The attached reference image is the primary visual blueprint for the application. Recreate its composition, visual hierarchy, cinematic atmosphere, perspective-based music carousel, floating playback bar, glass surfaces and minimal playback controls as accurately as possible.
+
+Do not interpret the reference loosely or replace it with a conventional music player design.
+
+**Product philosophy:**
+
+- One page.
+- One music collection.
+- Infinite customization.
+- No unnecessary distractions.
+- Exceptional visual craftsmanship.
+- Fully offline functionality.
+
+**Tagline:** Your music. Your space.
+
+---
+
+## 2. Non-negotiable requirements
+
+- Build a native Android application, not a website or WebView wrapper.
+- The entire application must have only one primary screen.
+- The main screen must closely resemble the supplied reference image.
+- The 3D music carousel must be the primary music browsing interface.
+- All songs must be loaded from a user-selected local music folder.
+- Use real song metadata and album artwork extracted from local audio files.
+- Provide a minimal settings icon in the top-right corner.
+- Settings and customization must appear as overlays on the existing screen.
+- Do not create separate Home, Library, Playlist, Search or Now Playing pages.
+- Do not include a bottom navigation bar.
+- Do not require an account, internet connection, backend or paid API.
+- Do not use Spotify branding, logos, APIs or services.
+- All visible controls must be functional.
+- The application must support background music playback.
+- Prioritize UI quality, animation fluidity and visual consistency throughout development.
+
+---
+
+# PART A — VISUAL DESIGN SYSTEM
+
+## 3. Art direction
+
+The application should feel like a combination of:
+
+- A premium digital audio device.
+- A cinematic interactive music experience.
+- A futuristic glass-based interface.
+- A beautifully designed physical album collection.
+- A high-end motion design concept brought into a real application.
+
+The interface should feel handcrafted by an experienced product designer and motion artist.
+
+It must not look like a generic AI-generated application, a Material Design template, a Spotify clone or a standard Android music player.
+
+The design should communicate sophistication through composition, depth, lighting, typography and movement rather than unnecessary decorations.
+
+### Visual keywords
+
+- Cinematic
+- Atmospheric
+- Immersive
+- Minimalistic
+- Liquid glass
+- Spatial depth
+- Premium
+- Futuristic
+- Elegant
+- Tactile
+- Fluid
+- Refined
+
+### Strictly avoid
+
+- Generic dashboard layouts.
+- Excessive rounded rectangular containers.
+- Purple-blue AI-style gradients.
+- Unnecessary text and headings.
+- Excessive neon lighting.
+- Oversaturated colors.
+- Random floating particles.
+- Large settings buttons.
+- Heavy shadows around every component.
+- Excessive glassmorphism.
+- Stock Material Design components in the primary interface.
+- Traditional vertical song lists on the main screen.
+- Unnecessary badges, statistics or decorative icons.
+
+Every visual element must have a purpose.
+
+---
+
+## 4. Default theme — Midnight Glass
+
+Create a signature default theme named **Midnight Glass**, based directly on the attached reference image.
+
+### Color palette
+
+Use the following colors as starting design tokens:
+
+- Deep background: `#030711`
+- Midnight navy: `#081321`
+- Secondary navy: `#0D1D30`
+- Ambient blue: `#193B60`
+- Glass surface: `#101C2B`
+- Glass highlight: `#A8C7E8`
+- Primary text: `#F4F7FC`
+- Secondary text: `#9AA8BA`
+- Muted text: `#657487`
+- Active accent: `#83B4FF`
+
+These colors should adapt dynamically to the currently playing album artwork when dynamic theming is enabled.
+
+### Background design
+
+Create a full-screen edge-to-edge cinematic background.
+
+The background must feature:
+
+- Deep black and midnight-blue tones.
+- A soft, atmospheric radial glow behind the carousel.
+- Smooth transitions between illuminated and dark areas.
+- Subtle edge vignetting.
+- A darker lower region to improve playback-control visibility.
+- Extremely subtle texture or grain where appropriate.
+- No obvious gradient banding.
+- No visible rectangular background sections.
+
+The screen should feel like one continuous visual environment.
+
+The ambient light should appear to originate from behind the album cards, creating realistic spatial depth.
+
+### Dynamic artwork-based background
+
+Extract dominant and complementary colors from the currently playing album artwork.
+
+Generate a sophisticated background using those colors.
+
+Do not simply stretch the album artwork across the screen and apply a blur.
+
+Instead:
+
+1. Extract representative colors.
+2. Reduce excessive saturation.
+3. Darken the base colors.
+4. Generate layered radial lighting.
+5. Add controlled ambient illumination.
+6. Apply a subtle vignette.
+7. Ensure sufficient text and icon contrast.
+
+Transition smoothly between backgrounds when songs change.
+
+Allow users to disable dynamic colors and retain the original Midnight Glass appearance.
+
+---
+
+## 5. Main screen composition
+
+The entire interface must be composed as a single, immersive portrait screen.
+
+Use the attached reference image as the primary layout guide.
+
+### Vertical layout proportions
+
+Use these approximate proportions as an initial responsive layout:
+
+- Top 8%: system status area and settings button.
+- 8–23%: minimal branding and atmospheric negative space.
+- 23–64%: large 3D music carousel.
+- 64–70%: breathing space.
+- 70–78%: floating playback information bar.
+- 79–90%: primary playback controls.
+- Remaining area: bottom safe area and visual breathing space.
+
+These proportions must adapt to different Android screen sizes without making the interface feel cramped.
+
+Do not blindly use fixed pixel coordinates.
+
+The album carousel must remain the dominant visual element.
+
+### Screen structure
+
+```text
+┌──────────────────────────────┐
+│  Status bar              ⚙   │
+│                              │
+│                              │
+│            MORPH             │
+│                              │
+│          ┌─────────┐         │
+│    ╱─────│         │─────╲   │
+│ ╱──│     │  ALBUM  │     │──╲│
+│ │  │     │ ARTWORK │     │  ││
+│ │  │     │         │     │  ││
+│ │  │     │  TITLE  │     │  ││
+│ ╲──│     │ ARTIST  │     │──╱│
+│    ╲─────│         │─────╱   │
+│          └─────────┘         │
+│                              │
+│   ╭──────────────────────╮   │
+│   │ Art  Song  ≋  0:42   │   │
+│   ╰──────────────────────╯   │
+│                              │
+│    ⤨    |◀    ❚❚    ▶|   ↻  │
+│                              │
+└──────────────────────────────┘
+```
+
+This diagram represents functionality and placement only. The actual UI must follow the visual sophistication of the reference image.
+
+---
+
+## 6. Top section and branding
+
+### Settings button
+
+Place a small, minimal settings icon in the top-right corner.
+
+Requirements:
+
+- Approximately 18–22 dp visible icon size.
+- At least 48 dp accessible touch target.
+- Thin, refined strokes.
+- Muted silver-blue or theme-adaptive color.
+- No large colored background.
+- No unnecessary label.
+- No oversized circular container.
+- Subtle glow or opacity animation when pressed.
+- Gentle haptic feedback.
+
+Use a custom-designed settings or adjustment icon that matches the overall visual language.
+
+### Branding
+
+Display a small MORPH wordmark above the carousel, similar to the branding placement in the reference.
+
+Use refined typography and subtle letter spacing.
+
+The branding must not compete with album artwork.
+
+Allow users to hide branding completely through customization settings.
+
+---
+
+# PART B — SIGNATURE 3D MUSIC CAROUSEL
+
+## 7. Carousel design
+
+The 3D cover-flow carousel is the application's most important feature.
+
+It must receive the greatest development and design attention.
+
+Recreate the perspective arrangement in the attached reference image.
+
+The carousel should display five visible song cards by default:
+
+- One large central card.
+- One secondary card on the left.
+- One secondary card on the right.
+- One partially visible outer card on the left.
+- One partially visible outer card on the right.
+
+The central card must appear closer to the user, while neighboring cards recede naturally into the background.
+
+### Initial carousel parameters
+
+Use the following as adjustable starting values:
+
+| Property | Center | Adjacent | Outer |
+|---|---:|---:|---:|
+| Scale | 1.0 | 0.84 | 0.70 |
+| Y-axis rotation | 0° | ±28° | ±42° |
+| Opacity | 1.0 | 0.85 | 0.60 |
+| Depth | Foreground | Middle | Background |
+| Brightness | 100% | 78% | 55% |
+
+Fine-tune these values visually against the reference image.
+
+The result must feel like a real spatial arrangement of physical glass album cards.
+
+### Perspective requirements
+
+- Correct Y-axis rotation.
+- Natural perspective distortion.
+- Consistent vanishing-point behavior.
+- Realistic card overlap.
+- Proper Z-order rendering.
+- Smooth depth interpolation.
+- Subtle edge reflections.
+- No awkward gaps between cards.
+- No flat horizontal row disguised as a 3D carousel.
+- No clipping of the central card.
+- Intentional partial clipping of outer cards at screen edges.
+
+The side cards must angle away from the viewer in a visually coherent manner.
+
+---
+
+## 8. Song card design
+
+Every song must be represented by an elegant, portrait-oriented glass card.
+
+### Central card dimensions
+
+- Approximately 40–46% of the available screen width.
+- Height-to-width ratio approximately 1.65–1.75.
+- Adaptive dimensions based on screen size.
+- Rounded corners proportional to card size.
+
+### Card structure
+
+Each card contains:
+
+1. Album artwork.
+2. Song title.
+3. Artist name.
+4. Optional album information or subtle MORPH branding.
+
+### Glass surface
+
+The card surface must have:
+
+- Dark translucent glass.
+- A thin, refined perimeter highlight.
+- Slightly brighter upper edges.
+- Subtle directional reflections.
+- Soft internal lighting.
+- Realistic surface depth.
+- Controlled transparency.
+- No thick borders.
+- No exaggerated glowing outlines.
+
+Glass effects must remain subtle enough to preserve album artwork and text readability.
+
+### Album artwork
+
+- Use actual embedded album artwork from the audio file.
+- Preserve the original artwork aspect ratio where practical.
+- Use high-quality image scaling.
+- Avoid pixelation and unnecessary cropping.
+- Apply only a small corner radius.
+- Do not place large overlays over album artwork.
+- Cache artwork efficiently.
+
+### Song title
+
+- Medium or semibold font weight.
+- Approximately 14–18 sp depending on card size.
+- High contrast.
+- Maximum two lines.
+- Elegant truncation for long titles.
+
+### Artist name
+
+- Smaller than the title.
+- Approximately 11–14 sp.
+- Muted silver-gray.
+- Maximum two lines.
+- Use metadata rather than hardcoded names.
+
+### Missing artwork
+
+If a file does not contain embedded artwork, generate an attractive deterministic abstract cover using the song title, artist and file identifier.
+
+Provide several visual styles:
+
+- Abstract gradient.
+- Minimal geometric composition.
+- Analog texture.
+- Monochromatic artwork.
+- Typography-based cover.
+
+The generated cover must remain consistent for the same song.
+
+Do not use a generic music-note placeholder as the default fallback.
+
+---
+
+## 9. Carousel interaction
+
+Implement an exceptionally smooth gesture-driven carousel.
+
+### Horizontal swiping
+
+Users must be able to:
+
+- Swipe left to browse forward.
+- Swipe right to browse backward.
+- Slowly drag between songs.
+- Flick quickly through multiple songs.
+- Tap a neighboring card to bring it into focus.
+- Tap the focused card to play that song.
+
+The carousel must respond directly to finger movement.
+
+Avoid interactions where cards remain stationary until the swipe ends.
+
+### Motion physics
+
+Implement:
+
+- Velocity-sensitive scrolling.
+- Natural deceleration.
+- Spring-based snapping.
+- Continuous position interpolation.
+- Smooth rotation changes.
+- Smooth scaling.
+- Smooth opacity changes.
+- Accurate touch tracking.
+- Controlled overscroll behavior.
+
+Avoid:
+
+- Sudden jumps.
+- Hard snapping.
+- Excessive bouncing.
+- Delayed gestures.
+- Unnatural rotation.
+- Jittering cards.
+- Repeated layout recalculation during animations.
+
+### Browsing versus playback
+
+Maintain separate states for:
+
+- Currently focused carousel song.
+- Currently playing song.
+
+Swiping through the carousel must not automatically interrupt the currently playing music.
+
+When a user taps a focused song, start playback of that song.
+
+When the user presses the next or previous playback button, synchronize the carousel with the newly playing song.
+
+When playback automatically advances, smoothly move the carousel to the new track unless the user is actively dragging it.
+
+Allow an optional setting called **Play on swipe** for users who prefer immediate playback when a card settles.
+
+### Large music collections
+
+The carousel must support hundreds or thousands of songs without rendering every song simultaneously.
+
+Render only the visible cards and a small surrounding buffer.
+
+Implement:
+
+- Lazy loading.
+- Artwork prefetching.
+- Stable item identifiers.
+- Memory-efficient caching.
+- Efficient gesture processing.
+
+The carousel must remain smooth even with large local music folders.
+
+---
+
+# PART C — PLAYBACK INTERFACE
+
+## 10. Floating playback information bar
+
+Recreate the floating horizontal playback capsule shown in the reference image.
+
+The bar should be approximately 80–86% of the screen width.
+
+It must appear as a thin, dark glass capsule floating within the environment.
+
+### Components
+
+From left to right:
+
+- Small album artwork thumbnail.
+- Song title.
+- Artist name.
+- Compact audio visualizer.
+- Playback time and total duration.
+
+### Visual appearance
+
+- Fully rounded capsule shape.
+- Thin translucent border.
+- Dark glass surface.
+- Soft upper-edge reflection.
+- Subtle shadow.
+- No excessive internal padding.
+- Compact and balanced content arrangement.
+
+The information bar must not resemble a generic Material Design card.
+
+### Progress indicator
+
+Integrate the progress indicator into the upper edge of the capsule, matching the reference image.
+
+Requirements:
+
+- Thin progress line.
+- Subtle inactive track.
+- Theme-adaptive active color.
+- Small illuminated progress endpoint.
+- Smooth progress updates.
+- Accurate seeking.
+- Drag-to-seek support.
+- Tap-to-seek support.
+- Larger invisible touch area for accessibility.
+
+While seeking, display the target playback time.
+
+Do not add a separate bulky seek bar below the capsule.
+
+### Currently playing information
+
+The capsule must always display the actual currently playing song, even while the user browses other cards.
+
+Tapping the capsule should return the carousel to the currently playing track.
+
+---
+
+## 11. Audio visualizer
+
+Add a compact, elegant audio waveform inside the floating playback bar.
+
+The visualizer must complement the design without becoming distracting.
+
+### Visualizer behavior
+
+- React to real audio data where supported.
+- Smooth frequency or amplitude transitions.
+- Rounded, thin waveform bars.
+- Theme-adaptive colors.
+- Reduced animation when playback is paused.
+- No aggressive flashing.
+- No excessive CPU or battery consumption.
+
+If real audio visualization is unavailable because of device restrictions or permissions, use a static playback indicator or clearly non-audio-reactive decorative animation.
+
+Do not falsely present randomly animated bars as a real audio visualizer.
+
+### Customizable visualizer styles
+
+- Waveform.
+- Frequency bars.
+- Oscilloscope.
+- Minimal pulse.
+- Circular spectrum.
+- Disabled.
+
+The default must remain a compact waveform similar to the reference.
+
+---
+
+## 12. Playback controls
+
+Place five playback controls in a single horizontal row below the floating playback bar.
+
+Order:
+
+1. Shuffle.
+2. Previous track.
+3. Play/pause.
+4. Next track.
+5. Repeat.
+
+### Play/pause button
+
+This is the primary interaction element.
+
+Design it as:
+
+- A medium-sized circular glass button.
+- Approximately 58–68 dp diameter.
+- Thin illuminated perimeter.
+- Dark translucent interior.
+- Soft directional highlight.
+- Clean white play/pause symbol.
+- Subtle ambient glow.
+
+### Play/pause animation
+
+Animate smoothly between play and pause symbols.
+
+On press:
+
+- Slightly compress the button.
+- Apply a subtle surface-light response.
+- Trigger gentle haptic feedback.
+- Return to the original scale using a controlled spring animation.
+
+### Secondary controls
+
+The remaining buttons must use minimal standalone icons.
+
+- Approximately 20–26 dp visible icon size.
+- No large individual background containers.
+- Equal visual spacing.
+- Accessible touch targets.
+- Muted white or silver appearance.
+- Theme accent color when active.
+
+### Shuffle
+
+Implement real shuffled playback.
+
+The carousel should reflect the playback queue when shuffle mode is enabled.
+
+### Repeat
+
+Support:
+
+- Repeat off.
+- Repeat all.
+- Repeat one.
+
+Clearly communicate the active state using subtle icon changes and accent coloring.
+
+---
+
+# PART D — SETTINGS AND CUSTOMIZATION
+
+## 13. Settings overlay
+
+Settings must never become a separate primary application page.
+
+When the user taps the settings icon, display an elegant glass overlay over the existing music player.
+
+The underlying screen should remain visible where practical.
+
+### Overlay animation
+
+- Smooth entrance.
+- Subtle background dimming.
+- Background blur where supported and performant.
+- Gentle panel translation.
+- Controlled spring settling.
+- Smooth dismissal.
+
+Music must continue playing while settings are open.
+
+Support closing the overlay using:
+
+- Close icon.
+- Android back gesture.
+- Tapping outside the panel where appropriate.
+- Swipe-to-dismiss.
+
+### Settings organization
+
+Organize settings into collapsible sections:
+
+- Music source.
+- Appearance.
+- Carousel.
+- Playback controls.
+- Visualizer.
+- Typography.
+- Motion and effects.
+- Playback behavior.
+- Performance.
+- Theme management.
+
+Avoid displaying every option simultaneously.
+
+The settings interface should remain clean and approachable.
+
+---
+
+## 14. Music folder selection
+
+This is the primary functional setup of the application.
+
+Inside settings, provide a section named **Music Source**.
+
+Include:
+
+- Select music folder.
+- Currently selected folder.
+- Number of discovered songs.
+- Rescan folder.
+- Include subfolders toggle.
+- Change music folder.
+
+### Folder selection flow
+
+1. User opens settings.
+2. User selects Music Source.
+3. User taps Choose Folder.
+4. Android's native system folder picker opens.
+5. User selects a directory containing music files.
+6. The application obtains persistent read access to that directory.
+7. Scan supported audio files.
+8. Extract song metadata.
+9. Extract embedded album artwork.
+10. Create the internal music collection.
+11. Populate the 3D carousel.
+12. Close the setup overlay or allow the user to dismiss it.
+
+Use Android Storage Access Framework and `ACTION_OPEN_DOCUMENT_TREE`.
+
+Use persistable URI permissions to retain access across application restarts.
+
+Do not rely on unrestricted absolute filesystem paths.
+
+Display a human-readable folder name or path where available, while storing the actual document-tree URI internally.
+
+Do not request unnecessary all-files access.
+
+### Supported audio formats
+
+Support common formats where Android and Media3 provide decoding support:
+
+- MP3.
+- FLAC.
+- WAV.
+- AAC.
+- M4A.
+- OGG.
+- OPUS.
+- Other compatible local audio formats.
+
+Skip unsupported or corrupted files gracefully.
+
+### Metadata extraction
+
+Extract:
+
+- Song title.
+- Artist.
+- Album.
+- Album artwork.
+- Duration.
+- Track number.
+- Disc number.
+- Genre.
+- File name.
+- Content URI.
+- Last modified information where available.
+
+If metadata is missing:
+
+- Use the filename as the title.
+- Use Unknown Artist where appropriate.
+- Generate fallback artwork.
+- Never crash or create an unusable card.
+
+### Folder updates
+
+Provide manual rescanning and optional background reconciliation when the app is reopened.
+
+Detect:
+
+- Newly added songs.
+- Deleted songs.
+- Renamed files.
+- Updated metadata.
+- Revoked folder permissions.
+
+Do not perform expensive full-directory scans unnecessarily.
+
+Never modify, move or delete the user's original audio files.
+
+---
+
+## 15. First-launch experience
+
+Do not create a multi-page onboarding process.
+
+On first launch, display the actual main screen with an elegant empty-state carousel.
+
+The central card should feature a subtle folder icon and the text:
+
+**Your music belongs here.**
+
+Below it, provide a small Choose Music Folder action.
+
+When the user selects a folder, transform the empty state into the actual album carousel with a beautiful entrance animation.
+
+The user should experience the signature interface immediately.
+
+Handle empty folders and denied permissions using visually consistent messages.
+
+Do not use fake songs as actual library content.
+
+---
+
+## 16. Theme customization system
+
+Customization is the second major selling point after the 3D carousel.
+
+Build a modular theme engine rather than hardcoding the entire UI.
+
+The user must be able to customize the existing single-page interface without losing its visual identity.
+
+### Background customization
+
+Provide options for:
+
+- Dynamic album artwork colors.
+- Fixed theme background.
+- Custom image wallpaper.
+- Solid color.
+- Custom gradients.
+- Background brightness.
+- Blur intensity.
+- Ambient glow intensity.
+- Vignette intensity.
+- Grain intensity.
+
+Optional advanced support:
+
+- Animated wallpapers.
+- Local video backgrounds.
+- Shader-based environments.
+
+Advanced effects must be optional and performance-aware.
+
+### Carousel customization
+
+Provide adjustable controls for:
+
+- Card width.
+- Card height.
+- Card corner radius.
+- Card spacing.
+- Perspective depth.
+- Rotation angle.
+- Side-card scale.
+- Number of visible cards.
+- Glass transparency.
+- Border opacity.
+- Reflection intensity.
+- Shadow intensity.
+- Artwork corner radius.
+- Card text visibility.
+- Card branding visibility.
+
+Allow the user to switch between different carousel arrangements:
+
+- Classic 3D cover flow.
+- Deep perspective.
+- Curved arc.
+- Floating stack.
+- Minimal flat carousel.
+- Single-card mode.
+
+The original reference-inspired carousel must remain the default.
+
+### Playback bar customization
+
+Allow customization of:
+
+- Width.
+- Height.
+- Corner radius.
+- Glass transparency.
+- Border intensity.
+- Artwork thumbnail visibility.
+- Artist visibility.
+- Duration visibility.
+- Visualizer visibility.
+- Progress indicator style.
+- Vertical position.
+
+### Playback control customization
+
+Provide:
+
+- Button size.
+- Icon size.
+- Button spacing.
+- Icon style.
+- Play/pause button shape.
+- Accent color.
+- Glass intensity.
+- Haptic intensity.
+- Control visibility.
+
+### Typography customization
+
+Provide:
+
+- Font family.
+- Font weight.
+- Song-title size.
+- Artist-text size.
+- Letter spacing.
+- Text alignment.
+- Text color.
+
+Bundle appropriately licensed fonts.
+
+Do not require internet access to load fonts.
+
+### Layout customization
+
+Allow users to adjust the vertical positioning of:
+
+- Branding.
+- Carousel.
+- Floating playback bar.
+- Playback controls.
+
+Provide a dedicated editing mode on the same screen.
+
+In editing mode:
+
+- Show subtle selection outlines.
+- Allow component dragging.
+- Provide resize handles where appropriate.
+- Show alignment guides.
+- Prevent accidental overlap.
+- Respect Android system insets.
+- Provide reset and undo actions.
+
+Hide editing controls completely in listening mode.
+
+### Live preview
+
+Every appearance change must be reflected immediately.
+
+Do not require users to restart the application or repeatedly press Apply.
+
+Provide:
+
+- Save changes.
+- Cancel changes.
+- Reset individual section.
+- Reset entire theme.
+- Undo recent customization.
+
+Persist all customization locally.
+
+---
+
+## 17. Built-in theme presets
+
+Include several carefully crafted presets.
+
+### Midnight Glass
+
+The original reference-inspired theme.
+
+- Deep navy background.
+- Blue ambient illumination.
+- Dark glass cards.
+- Silver highlights.
+- Refined white typography.
+
+### AMOLED
+
+- Pure black background.
+- Restrained gray borders.
+- Minimal reflections.
+- White typography.
+- Battery-conscious effects.
+
+### Crimson
+
+- Deep black and burgundy environment.
+- Controlled red ambient lighting.
+- Dark glass surfaces.
+- Cinematic contrast.
+
+### Emerald
+
+- Dark forest-green atmosphere.
+- Emerald reflections.
+- Muted silver text.
+- Sophisticated glass surfaces.
+
+### Frost
+
+- Soft silver-white environment.
+- Frosted glass cards.
+- Dark typography.
+- Cool ambient illumination.
+
+### Vintage
+
+- Warm charcoal and brown.
+- Analog grain.
+- Soft amber illumination.
+- Film-inspired typography.
+
+Each preset must feel intentionally art-directed, not merely recolored.
+
+### Custom themes
+
+Allow users to:
+
+- Save their own themes.
+- Rename themes.
+- Duplicate themes.
+- Delete custom themes.
+- Export themes as local JSON files.
+- Import compatible theme files.
+- Restore factory presets.
+
+Validate imported theme data and reject invalid or unsafe values.
+
+---
+
+# PART E — ANIMATION AND INTERACTION DESIGN
+
+## 18. Motion design system
+
+Animations are essential to the identity of MORPH.
+
+All motion must feel premium, intentional and physically coherent.
+
+### Animation guidelines
+
+- Small button interactions: approximately 100–180 ms.
+- Card snapping: approximately 250–450 ms.
+- Settings overlay: approximately 250–350 ms.
+- Background color transitions: approximately 600–1000 ms.
+- Theme transformations: approximately 400–700 ms.
+
+These values are starting points and must be refined through real-device testing.
+
+### Required animations
+
+- Continuous 3D carousel movement.
+- Album card focus transitions.
+- Play/pause icon transformation.
+- Ambient background transitions.
+- Playback progress movement.
+- Settings opening and closing.
+- Theme switching.
+- Initial music collection reveal.
+- Artwork loading transitions.
+- Press feedback.
+- Subtle audio visualization.
+
+Avoid excessive idle animation.
+
+The screen should remain beautiful even when nothing is moving.
+
+### Haptic feedback
+
+Use subtle Android haptics for:
+
+- Card snapping.
+- Play/pause.
+- Theme selection.
+- Shuffle and repeat changes.
+- Important settings actions.
+
+Allow users to disable haptic feedback.
+
+### Reduced motion
+
+Respect Android accessibility preferences and provide an additional in-app reduced-motion option.
+
+Reduce or disable:
+
+- Complex perspective transitions.
+- Background motion.
+- Continuous visualizers.
+- Excessive spring animations.
+- Expensive shader effects.
+
+---
+
+# PART F — ANDROID IMPLEMENTATION
+
+## 19. Technology stack
+
+Use modern native Android development technologies.
+
+| Component | Technology |
+|---|---|
+| Language | Kotlin |
+| UI framework | Jetpack Compose |
+| Activity | Single Activity |
+| Music playback | AndroidX Media3 ExoPlayer |
+| Background playback | MediaSessionService |
+| Folder selection | Storage Access Framework |
+| Directory access | DocumentFile / DocumentsContract |
+| Metadata | MediaMetadataRetriever |
+| Settings persistence | Jetpack DataStore |
+| Music metadata cache | Room |
+| Image loading | Coil |
+| Custom drawing | Compose Canvas |
+| 3D transformations | Compose GraphicsLayer |
+| Advanced effects | AGSL / RuntimeShader where supported |
+| Async operations | Kotlin Coroutines |
+| Reactive state | StateFlow |
+| Architecture | MVVM with unidirectional data flow |
+| Build system | Gradle Kotlin DSL |
+
+Use stable, mutually compatible dependency versions.
+
+Target a modern Android SDK and choose a reasonable minimum SDK, preferably API 26 or above.
+
+Provide fallbacks for visual effects unavailable on older Android versions.
+
+Do not make advanced shaders a requirement for basic functionality.
+
+---
+
+## 20. Native 3D carousel implementation
+
+Do not use a WebView, HTML carousel or pre-rendered animation.
+
+Implement the carousel using Jetpack Compose.
+
+Use:
+
+- Custom Layout or LazyLayout where appropriate.
+- Continuous scroll position.
+- `graphicsLayer`.
+- `rotationY`.
+- `translationX`.
+- `translationY`.
+- `scaleX`.
+- `scaleY`.
+- `cameraDistance`.
+- `alpha`.
+- `zIndex`.
+- `Animatable`.
+- Spring animation specifications.
+- Velocity tracking.
+- Custom snapping behavior.
+
+Calculate card transforms using their continuous distance from the focused carousel position.
+
+Do not calculate transforms only after a card becomes selected.
+
+Conceptual transformation model:
+
+```kotlin
+val distance = itemIndex - continuousCarouselPosition
+val absoluteDistance = abs(distance)
+
+val scale = calculateScale(absoluteDistance)
+val rotation = calculatePerspectiveRotation(distance)
+val opacity = calculateOpacity(absoluteDistance)
+val translation = calculateHorizontalOffset(distance)
+val depthOrder = calculateDepthOrder(absoluteDistance)
+```
+
+Use bounded interpolation functions to avoid extreme transforms.
+
+Ensure the selected card is always rendered above overlapping neighboring cards.
+
+Optimize transformations to avoid unnecessary recomposition.
+
+The final result must visually resemble the supplied reference image rather than a standard horizontal pager.
+
+---
+
+## 21. Application architecture
+
+Maintain separation between playback, music scanning, theme configuration and UI rendering.
+
+Suggested project structure:
+
+```text
+app/
+├── core/
+│   ├── design/
+│   ├── animation/
+│   ├── graphics/
+│   ├── permissions/
+│   └── utilities/
+├── data/
+│   ├── local/
+│   ├── music/
+│   ├── metadata/
+│   ├── artwork/
+│   ├── settings/
+│   └── themes/
+├── domain/
+│   ├── models/
+│   ├── repositories/
+│   └── usecases/
+├── playback/
+│   ├── service/
+│   ├── session/
+│   ├── controller/
+│   ├── queue/
+│   └── visualizer/
+├── ui/
+│   ├── player/
+│   ├── carousel/
+│   ├── components/
+│   ├── overlays/
+│   ├── customization/
+│   ├── effects/
+│   └── themes/
+└── MainActivity.kt
+```
+
+### Core UI components
+
+Create reusable components:
+
+- `MorphPlayerScreen`
+- `AmbientBackground`
+- `MinimalSettingsButton`
+- `MorphWordmark`
+- `CoverFlowCarousel`
+- `GlassSongCard`
+- `FloatingPlaybackBar`
+- `IntegratedSeekBar`
+- `AudioVisualizer`
+- `PlaybackControls`
+- `GlassPlayPauseButton`
+- `SettingsOverlay`
+- `MusicSourceSettings`
+- `ThemeCustomizer`
+- `LayoutEditor`
+- `ThemePresetSelector`
+
+All components must consume the shared theme configuration.
+
+Avoid duplicated hardcoded colors and dimensions.
+
+---
+
+## 22. Theme configuration model
+
+Create a serializable theme configuration containing:
+
+```text
+ThemeConfig
+├── Identity
+│   ├── Theme name
+│   └── Theme version
+├── Colors
+├── Background
+├── Glass effects
+├── Carousel geometry
+├── Song card appearance
+├── Playback bar appearance
+├── Playback controls
+├── Typography
+├── Visualizer
+├── Component positions
+├── Component visibility
+├── Animation preferences
+└── Performance preferences
+```
+
+Provide sensible default values and safe minimum and maximum ranges.
+
+Support version migration for saved themes.
+
+Changing a theme must not recreate or interrupt the music playback service.
+
+---
+
+## 23. Music playback engine
+
+Use Media3 ExoPlayer with a MediaSessionService.
+
+Implement:
+
+- Play.
+- Pause.
+- Resume.
+- Previous track
