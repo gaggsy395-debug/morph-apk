@@ -1,10 +1,13 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -34,38 +37,53 @@ fun AudioVisualizer(
     val reducedMotion = theme.behavior.reducedMotion
     val primary = theme.colors.primaryTextColor
     val accent = theme.colors.activeAccentColor
-    val idleColor = theme.colors.secondaryTextColor.copy(alpha = 0.48f)
+    val idleColor = theme.colors.secondaryTextColor.copy(alpha = 0.44f)
+
+    // Smooth transition between active playback energy and calm resting silhouette
+    val playActivity by animateFloatAsState(
+        targetValue = if (isPlaying) 1f else 0f,
+        animationSpec = tween(durationMillis = if (reducedMotion) 90 else 360),
+        label = "visualizer_play_activity"
+    )
+    val smoothedBars = remember { FloatArray(12) { 0.25f } }
 
     Canvas(
-        modifier = modifier.size(width = 38.dp, height = 22.dp)
+        modifier = modifier.size(width = 36.dp, height = 20.dp)
     ) {
         val w = size.width
         val h = size.height
         val centerY = h / 2f
 
         val activeSignal = isPlaying && !reducedMotion && frame.isActive
-        val barColor = if (isPlaying) accent.copy(alpha = 0.92f) else idleColor
+        val barColor = if (isPlaying) accent.copy(alpha = 0.88f) else idleColor
 
         when (style) {
             VisualizerStyle.WAVEFORM -> {
-                val envelope = floatArrayOf(0.15f, 0.28f, 0.54f, 0.82f, 1.0f, 0.74f, 0.94f, 0.60f, 0.34f, 0.16f)
+                val envelope = floatArrayOf(0.18f, 0.32f, 0.56f, 0.84f, 0.96f, 0.72f, 0.90f, 0.58f, 0.36f, 0.18f)
                 val count = envelope.size
-                val barW = 1.8.dp.toPx()
+                val barW = 1.75.dp.toPx()
                 val gap = (w - count * barW) / (count - 1).coerceAtLeast(1)
-                val waveformColor = if (isPlaying) primary.copy(alpha = 0.92f) else idleColor
+                val waveformColor = androidx.compose.ui.graphics.lerp(
+                    idleColor,
+                    primary.copy(alpha = 0.90f),
+                    playActivity
+                )
                 for (i in 0 until count) {
                     val env = envelope[i]
-                    val modulated = if (activeSignal) {
+                    val targetMod = if (activeSignal) {
                         val bandIdx = (i * frame.bands.size / count).coerceIn(0, frame.bands.lastIndex)
                         val waveIdx = (i * frame.waveform.size / count).coerceIn(0, frame.waveform.lastIndex)
-                        val energy = (frame.bands[bandIdx] * 0.55f + kotlin.math.abs(frame.waveform[waveIdx]) * 0.45f + frame.rms * 0.35f) * sensitivity
-                        (env * (0.48f + energy.coerceIn(0f, 0.75f))).coerceIn(0.12f, 1f)
-                    } else if (isPlaying) {
-                        (env * 0.75f).coerceIn(0.14f, 0.95f)
+                        val energy = (frame.bands[bandIdx] * 0.55f + kotlin.math.abs(frame.waveform[waveIdx]) * 0.45f + frame.rms * 0.30f) * sensitivity
+                        (env * (0.44f + energy.coerceIn(0f, 0.68f))).coerceIn(0.14f, 0.96f)
                     } else {
-                        (env * 0.58f).coerceIn(0.12f, 0.8f)
+                        val rest = env * 0.46f
+                        val gentle = env * 0.66f
+                        (rest + (gentle - rest) * playActivity).coerceIn(0.14f, 0.90f)
                     }
-                    val barH = (h * modulated).coerceAtLeast(barW)
+                    val prev = smoothedBars[i]
+                    val next = prev + (targetMod - prev) * 0.36f
+                    smoothedBars[i] = next
+                    val barH = (h * next).coerceAtLeast(barW)
                     val x = i * (barW + gap)
                     drawRoundRect(
                         color = waveformColor,
@@ -78,18 +96,19 @@ fun AudioVisualizer(
 
             VisualizerStyle.FREQUENCY_BARS -> {
                 val count = 10
-                val barW = 2.3.dp.toPx()
+                val barW = 2.2.dp.toPx()
                 val gap = (w - count * barW) / (count - 1).coerceAtLeast(1)
                 for (i in 0 until count) {
                     val bandIdx = (i * frame.bands.size / count).coerceIn(0, frame.bands.lastIndex)
-                    val level = if (activeSignal) {
-                        (frame.bands[bandIdx] * sensitivity).coerceIn(0.12f, 1f)
-                    } else if (isPlaying) {
-                        0.22f
+                    val targetLevel = if (activeSignal) {
+                        (frame.bands[bandIdx] * sensitivity * 0.92f).coerceIn(0.12f, 0.96f)
                     } else {
-                        0.10f
+                        0.10f + 0.14f * playActivity
                     }
-                    val barH = (h * level).coerceAtLeast(2.5.dp.toPx())
+                    val prev = smoothedBars[i]
+                    val next = prev + (targetLevel - prev) * 0.38f
+                    smoothedBars[i] = next
+                    val barH = (h * next).coerceAtLeast(2.3.dp.toPx())
                     val x = i * (barW + gap)
                     drawRoundRect(
                         color = barColor,

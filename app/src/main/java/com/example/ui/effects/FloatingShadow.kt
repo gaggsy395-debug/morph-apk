@@ -43,8 +43,12 @@ fun Modifier.floatingGlassShadow(
     if (clampedIntensity <= 0.01f) return this
 
     val isLightSurface = backgroundColor.luminance() > 0.45f
-    val shadowBaseColor = if (isLightSurface) Color(0xFF0C1829) else Color.Black
-    val themeAlphaScale = if (isLightSurface) 0.48f else 1f
+    val shadowBaseColor = if (isLightSurface) {
+        Color(0xFF0C1829)
+    } else {
+        androidx.compose.ui.graphics.lerp(Color.Black, backgroundColor, 0.18f)
+    }
+    val themeAlphaScale = if (isLightSurface) 0.44f else 1f
 
     val cutoutPath = remember { Path() }
     val frameworkPaint = remember {
@@ -110,17 +114,17 @@ private fun DrawScope.drawMultiLayerFloatingShadow(
             drawIntoCanvas { canvas ->
                 val native = canvas.nativeCanvas
 
-                // 1. Wide ambient halo for depth separation against blurred backdrop
-                val ambientBlur = (20.dp.toPx() * elevationScale).coerceAtLeast(2f)
-                val ambientSpread = 2.dp.toPx() * elevationScale
-                val ambientOffsetY = 12.dp.toPx() * elevationScale
+                // 1. Soft diffuse ambient elevation shadow
+                val ambientBlur = (26.dp.toPx() * elevationScale).coerceAtLeast(3f)
+                val ambientSpread = 2.5.dp.toPx() * elevationScale
+                val ambientOffsetY = 9.dp.toPx() * elevationScale
                 frameworkPaint.color = shadowBaseColor
-                    .copy(alpha = (0.46f * intensity).coerceIn(0f, 0.72f))
+                    .copy(alpha = (0.22f * intensity).coerceIn(0f, 0.36f))
                     .toArgb()
                 frameworkPaint.maskFilter = BlurMaskFilter(ambientBlur, BlurMaskFilter.Blur.NORMAL)
                 native.drawRoundRect(
                     left - ambientSpread,
-                    top - ambientSpread * 0.3f + ambientOffsetY,
+                    top - ambientSpread * 0.25f + ambientOffsetY,
                     left + width + ambientSpread,
                     top + height + ambientSpread + ambientOffsetY,
                     cornerRadiusPx,
@@ -128,12 +132,12 @@ private fun DrawScope.drawMultiLayerFloatingShadow(
                     frameworkPaint
                 )
 
-                // 2. Medium directional drop shadow
-                val keyBlur = (10.dp.toPx() * elevationScale).coerceAtLeast(1.5f)
-                val keyOffsetY = 7.dp.toPx() * elevationScale
-                val keyInset = 1.dp.toPx()
+                // 2. Gentle directional drop shadow
+                val keyBlur = (12.dp.toPx() * elevationScale).coerceAtLeast(2f)
+                val keyOffsetY = 5.5.dp.toPx() * elevationScale
+                val keyInset = 2.dp.toPx()
                 frameworkPaint.color = shadowBaseColor
-                    .copy(alpha = (0.54f * intensity).coerceIn(0f, 0.78f))
+                    .copy(alpha = (0.20f * intensity).coerceIn(0f, 0.34f))
                     .toArgb()
                 frameworkPaint.maskFilter = BlurMaskFilter(keyBlur, BlurMaskFilter.Blur.NORMAL)
                 native.drawRoundRect(
@@ -146,11 +150,11 @@ private fun DrawScope.drawMultiLayerFloatingShadow(
                     frameworkPaint
                 )
 
-                // 3. Tight contact rim shadow (sharpens card-over-card separation)
-                val contactBlur = (4.dp.toPx() * elevationScale).coerceAtLeast(1f)
-                val contactOffsetY = 2.5.dp.toPx() * elevationScale
+                // 3. Subtle contact rim shadow
+                val contactBlur = (3.5.dp.toPx() * elevationScale).coerceAtLeast(1f)
+                val contactOffsetY = 1.8.dp.toPx() * elevationScale
                 frameworkPaint.color = shadowBaseColor
-                    .copy(alpha = (0.36f * intensity).coerceIn(0f, 0.55f))
+                    .copy(alpha = (0.15f * intensity).coerceIn(0f, 0.26f))
                     .toArgb()
                 frameworkPaint.maskFilter = BlurMaskFilter(contactBlur, BlurMaskFilter.Blur.NORMAL)
                 native.drawRoundRect(
@@ -168,14 +172,14 @@ private fun DrawScope.drawMultiLayerFloatingShadow(
         } else {
             // Smooth stepped fallback for API 24–27
             val steps = 8
-            val maxSpreadPx = 18.dp.toPx() * elevationScale
-            val maxOffsetYPx = 11.dp.toPx() * elevationScale
+            val maxSpreadPx = 20.dp.toPx() * elevationScale
+            val maxOffsetYPx = 9.dp.toPx() * elevationScale
             for (i in 0 until steps) {
                 val t = i / (steps - 1f)
                 val spread = maxSpreadPx * t
                 val offsetY = maxOffsetYPx * (0.2f + 0.8f * t)
                 val falloff = (1f - t) * (1f - t)
-                val stepAlpha = (0.095f * intensity * (0.35f + 0.65f * falloff)).coerceIn(0f, 0.25f)
+                val stepAlpha = (0.048f * intensity * (0.35f + 0.65f * falloff)).coerceIn(0f, 0.14f)
                 val stepRadius = cornerRadiusPx + spread * 0.75f
                 drawRoundRect(
                     color = shadowBaseColor.copy(alpha = stepAlpha),

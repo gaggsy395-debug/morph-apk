@@ -34,63 +34,64 @@ object DynamicThemeResolver {
         val mutedHsl = rgbToHsl(mutedArgb)
         val domHsl = rgbToHsl(domArgb)
 
-        val baseThemeHue = blendHue(domHsl[0], mutedHsl[0], 0.55f)
+        val baseThemeHue = blendHue(domHsl[0], mutedHsl[0], 0.52f)
         val hueDiff = hueDistance(baseThemeHue, accentHsl[0])
         // Prevent tiny outlier highlights (e.g. small yellow badge on a cool/crimson cover) from clashing
         val harmonizedHue = if (hueDiff > 55f) {
-            blendHue(baseThemeHue, accentHsl[0], 0.35f)
+            blendHue(baseThemeHue, accentHsl[0], 0.36f)
         } else {
             blendHue(baseThemeHue, accentHsl[0], 0.72f)
         }
+        val complementaryHue = blendHue(mutedHsl[0], harmonizedHue, 0.44f)
 
         val deep = hslColor(
             hue = domHsl[0],
-            sat = domHsl[1].coerceIn(0.18f, 0.56f),
-            light = domHsl[2].coerceIn(0.05f, 0.12f)
+            sat = domHsl[1].coerceIn(0.18f, 0.52f),
+            light = domHsl[2].coerceIn(0.045f, 0.105f)
         )
         val midnight = hslColor(
             hue = mutedHsl[0],
-            sat = mutedHsl[1].coerceIn(0.22f, 0.60f),
-            light = (mutedHsl[2] * 0.78f).coerceIn(0.09f, 0.19f)
+            sat = mutedHsl[1].coerceIn(0.24f, 0.58f),
+            light = (mutedHsl[2] * 0.76f).coerceIn(0.085f, 0.175f)
         )
         val secondary = hslColor(
-            hue = mutedHsl[0],
-            sat = mutedHsl[1].coerceIn(0.24f, 0.58f),
-            light = (mutedHsl[2] * 1.15f).coerceIn(0.14f, 0.25f)
+            hue = complementaryHue,
+            sat = ((mutedHsl[1] + accentHsl[1]) * 0.46f).coerceIn(0.24f, 0.60f),
+            light = (mutedHsl[2] * 1.12f).coerceIn(0.135f, 0.24f)
         )
         val ambient = hslColor(
             hue = baseThemeHue,
-            sat = ((mutedHsl[1] + domHsl[1]) * 0.55f).coerceIn(0.28f, 0.68f),
-            light = (mutedHsl[2] * 1.65f).coerceIn(0.22f, 0.36f)
+            sat = ((mutedHsl[1] + domHsl[1]) * 0.56f).coerceIn(0.30f, 0.68f),
+            light = (mutedHsl[2] * 1.55f).coerceIn(0.20f, 0.34f)
         )
         val glassSurface = hslColor(
-            hue = blendHue(domHsl[0], mutedHsl[0], 0.45f),
-            sat = ((domHsl[1] + mutedHsl[1]) * 0.5f).coerceIn(0.20f, 0.52f),
-            light = ((domHsl[2] + mutedHsl[2]) * 0.68f).coerceIn(0.12f, 0.24f)
+            hue = blendHue(domHsl[0], mutedHsl[0], 0.42f),
+            sat = ((domHsl[1] + mutedHsl[1]) * 0.48f).coerceIn(0.18f, 0.46f),
+            light = ((domHsl[2] + mutedHsl[2]) * 0.62f).coerceIn(0.10f, 0.20f)
         )
         val glassHighlight = hslColor(
             hue = harmonizedHue,
-            sat = (accentHsl[1] * 0.45f).coerceIn(0.18f, 0.52f),
-            light = 0.85f
+            sat = (accentHsl[1] * 0.42f).coerceIn(0.16f, 0.48f),
+            light = 0.86f
         )
         val activeAccent = hslColor(
             hue = harmonizedHue,
-            sat = accentHsl[1].coerceIn(0.42f, 0.84f),
-            light = accentHsl[2].coerceIn(0.64f, 0.80f)
+            sat = accentHsl[1].coerceIn(0.42f, 0.82f),
+            light = accentHsl[2].coerceIn(0.62f, 0.79f)
         )
         val primaryText = hslColor(
             hue = harmonizedHue,
-            sat = (accentHsl[1] * 0.20f).coerceIn(0.04f, 0.20f),
+            sat = (accentHsl[1] * 0.16f).coerceIn(0.03f, 0.16f),
             light = 0.965f
         )
         val secondaryText = hslColor(
             hue = harmonizedHue,
-            sat = (accentHsl[1] * 0.24f).coerceIn(0.06f, 0.24f),
-            light = 0.76f
+            sat = (accentHsl[1] * 0.22f).coerceIn(0.05f, 0.22f),
+            light = 0.75f
         )
         val mutedText = hslColor(
             hue = mutedHsl[0],
-            sat = (mutedHsl[1] * 0.32f).coerceIn(0.08f, 0.28f),
+            sat = (mutedHsl[1] * 0.28f).coerceIn(0.06f, 0.24f),
             light = 0.52f
         )
 
@@ -118,8 +119,8 @@ object DynamicThemeResolver {
 
         val seed = (song.id + "|" + song.title + "|" + song.artist).hashCode()
         val baseHue = Random(seed).nextFloat() * 360f
-        val d = hslToArgb(baseHue, 0.44f, 0.09f)
-        val m = hslToArgb((baseHue + 28f) % 360f, 0.52f, 0.20f)
+        val d = hslToArgb(baseHue, 0.44f, 0.085f)
+        val m = hslToArgb((baseHue + 28f) % 360f, 0.52f, 0.18f)
         val a = hslToArgb((baseHue + 36f) % 360f, 0.68f, 0.68f)
         return Triple(dom ?: d, muted ?: m, accent ?: a)
     }
@@ -199,7 +200,7 @@ fun rememberAdaptedTheme(
     activeSong: Song?
 ): ThemeConfig {
     val target = DynamicThemeResolver.resolveColors(baseTheme, activeSong)
-    val animDuration = if (baseTheme.behavior.reducedMotion) 180 else 650
+    val animDuration = if (baseTheme.behavior.reducedMotion) 180 else 850
 
     val deep by animateColorAsState(Color(target.deepBackground), tween(animDuration), label = "th_deep")
     val midnight by animateColorAsState(Color(target.midnightNavy), tween(animDuration), label = "th_midnight")

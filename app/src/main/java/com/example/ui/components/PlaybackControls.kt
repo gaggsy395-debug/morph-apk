@@ -1,6 +1,8 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -123,7 +125,7 @@ fun PlaybackControls(
             icon = prevIcon,
             contentDescription = stringResource(R.string.previous_cd),
             tint = colors.primaryTextColor.copy(alpha = 0.88f),
-            iconSize = iconSize + 4.dp,
+            iconSize = iconSize + 3.dp,
             theme = theme,
             testTag = "previous_button",
             onClick = onPreviousClick
@@ -139,7 +141,7 @@ fun PlaybackControls(
             icon = nextIcon,
             contentDescription = stringResource(R.string.next_cd),
             tint = colors.primaryTextColor.copy(alpha = 0.88f),
-            iconSize = iconSize + 4.dp,
+            iconSize = iconSize + 3.dp,
             theme = theme,
             testTag = "next_button",
             onClick = onNextClick
@@ -179,15 +181,19 @@ private fun MinimalControlIcon(
     val isPressed by interactionSource.collectIsPressedAsState()
 
     val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.84f else 1f,
-        animationSpec = tween(110),
+        targetValue = if (isPressed) 0.92f else 1f,
+        animationSpec = if (theme.behavior.reducedMotion) {
+            tween(90)
+        } else {
+            spring(dampingRatio = 0.70f, stiffness = Spring.StiffnessMediumLow)
+        },
         label = "ctrl_scale"
     )
 
     val themeGlow = androidx.compose.ui.graphics.lerp(
         theme.colors.glassHighlightColor,
         theme.colors.activeAccentColor,
-        0.35f
+        0.30f
     )
 
     Box(
@@ -203,12 +209,12 @@ private fun MinimalControlIcon(
                 if (showMagicSparkle) {
                     drawCircle(
                         brush = Brush.radialGradient(
-                            0f to themeGlow.copy(alpha = 0.18f),
-                            0.55f to theme.colors.ambientBlueColor.copy(alpha = 0.10f),
+                            0f to themeGlow.copy(alpha = 0.13f),
+                            0.55f to theme.colors.ambientBlueColor.copy(alpha = 0.08f),
                             1f to Color.Transparent,
-                            radius = size.minDimension * 0.48f
+                            radius = size.minDimension * 0.46f
                         ),
-                        radius = size.minDimension * 0.48f
+                        radius = size.minDimension * 0.46f
                     )
                 }
             }

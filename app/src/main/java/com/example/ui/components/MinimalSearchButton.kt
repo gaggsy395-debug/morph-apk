@@ -41,13 +41,20 @@ fun MinimalSearchButton(
     val cd = stringResource(R.string.search_cd)
 
     val alpha by animateFloatAsState(
-        targetValue = if (isPressed) 1f else 0.78f,
+        targetValue = if (isPressed) 1f else 0.76f,
         animationSpec = tween(140),
         label = "search_alpha"
     )
     val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.90f else 1f,
-        animationSpec = tween(140),
+        targetValue = if (isPressed) 0.94f else 1f,
+        animationSpec = if (theme.behavior.reducedMotion) {
+            tween(90)
+        } else {
+            androidx.compose.animation.core.spring(
+                dampingRatio = 0.72f,
+                stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
+            )
+        },
         label = "search_scale"
     )
 

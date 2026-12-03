@@ -27,7 +27,7 @@ fun MorphWordmark(
     theme: ThemeConfig,
     modifier: Modifier = Modifier
 ) {
-    val primaryColor = theme.colors.primaryTextColor.copy(alpha = 0.95f)
+    val primaryColor = theme.colors.primaryTextColor.copy(alpha = 0.94f)
     val cutoutColor = theme.colors.deepBackgroundColor
 
     Column(
@@ -41,28 +41,28 @@ fun MorphWordmark(
             MorphBrandEmblem(
                 discColor = primaryColor,
                 waveColor = cutoutColor,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(21.dp)
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = "MORPH",
                 fontFamily = MorphFonts.SpaceGrotesk,
                 fontWeight = FontWeight.Bold,
-                fontSize = 17.sp,
-                letterSpacing = 1.6.sp,
+                fontSize = 16.5.sp,
+                letterSpacing = 2.0.sp,
                 color = primaryColor,
                 maxLines = 1
             )
         }
         if (theme.visibility.showCreatorCredit) {
-            Spacer(modifier = Modifier.height(3.dp))
+            Spacer(modifier = Modifier.height(2.5.dp))
             Text(
                 text = "by akhil",
                 fontFamily = MorphFonts.PlusJakartaSans,
                 fontWeight = FontWeight.Normal,
                 fontSize = 9.5.sp,
-                letterSpacing = 1.1.sp,
-                color = theme.colors.secondaryTextColor.copy(alpha = 0.66f),
+                letterSpacing = 1.2.sp,
+                color = theme.colors.secondaryTextColor.copy(alpha = 0.60f),
                 maxLines = 1,
                 modifier = Modifier.testTag("morph_creator_credit")
             )

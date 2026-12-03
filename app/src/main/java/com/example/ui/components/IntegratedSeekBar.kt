@@ -46,14 +46,14 @@ fun IntegratedSeekBar(
     val displayedFraction = (if (isDragging) dragFraction else progress).coerceIn(0f, 1f)
     val accent = theme.colors.activeAccentColor
     val highlight = theme.colors.glassHighlightColor
-    val trackColor = highlight.copy(alpha = 0.22f)
+    val trackColor = highlight.copy(alpha = 0.16f)
 
     Box(
         contentAlignment = if (isBottom) Alignment.BottomCenter else Alignment.TopCenter,
         modifier = modifier
             .fillMaxWidth()
             .height(22.dp) // Generous invisible touch strip for effortless seeking
-            .padding(horizontal = (theme.playbackBar.cornerRadiusDp * 0.85f).coerceAtLeast(18f).dp)
+            .padding(horizontal = (theme.playbackBar.cornerRadiusDp * 0.90f).coerceAtLeast(20f).dp)
             .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
             .pointerInput(durationMs) {
                 if (durationMs <= 0L) return@pointerInput
@@ -97,7 +97,7 @@ fun IntegratedSeekBar(
         ) {
             val y = if (isBottom) size.height - 0.9.dp.toPx() else 0.9.dp.toPx()
             val endX = size.width * displayedFraction
-            val stroke = 1.75.dp.toPx()
+            val stroke = if (isDragging) 1.85.dp.toPx() else 1.45.dp.toPx()
 
             drawLine(
                 color = trackColor,
@@ -111,8 +111,8 @@ fun IntegratedSeekBar(
                 drawLine(
                     brush = Brush.horizontalGradient(
                         0f to accent.copy(alpha = 0.72f),
-                        0.75f to accent,
-                        1f to Color.White.copy(alpha = 0.95f)
+                        0.78f to accent,
+                        1f to Color.White.copy(alpha = 0.92f)
                     ),
                     start = Offset(0f, y),
                     end = Offset(endX, y),
@@ -122,13 +122,13 @@ fun IntegratedSeekBar(
 
                 if (style == ProgressIndicatorStyle.TOP_LINE_GLOW || isDragging) {
                     drawCircle(
-                        color = accent.copy(alpha = if (isDragging) 0.45f else 0.32f),
-                        radius = if (isDragging) 7.dp.toPx() else 4.8.dp.toPx(),
+                        color = accent.copy(alpha = if (isDragging) 0.30f else 0.18f),
+                        radius = if (isDragging) 5.5.dp.toPx() else 3.4.dp.toPx(),
                         center = Offset(endX, y)
                     )
                     drawCircle(
-                        color = Color.White.copy(alpha = 0.96f),
-                        radius = if (isDragging) 3.dp.toPx() else 2.1.dp.toPx(),
+                        color = Color.White.copy(alpha = 0.94f),
+                        radius = if (isDragging) 2.4.dp.toPx() else 1.7.dp.toPx(),
                         center = Offset(endX, y)
                     )
                 }

@@ -59,11 +59,17 @@ fun AmbientBackground(
         BackgroundMode.CUSTOM_GRADIENT -> Color(bg.gradientEndColor)
         else -> colors.ambientBlueColor
     }
+    val targetSecondaryGlow = when (bg.mode) {
+        BackgroundMode.SOLID_COLOR -> Color(bg.solidColor)
+        BackgroundMode.CUSTOM_GRADIENT -> Color(bg.gradientStartColor)
+        else -> colors.secondaryNavyColor
+    }
 
-    val duration = if (reducedMotion) 180 else 700
+    val duration = if (reducedMotion) 180 else 850
     val deepColor by animateColorAsState(targetDeep, animationSpec = tween(duration), label = "bg_deep")
     val midColor by animateColorAsState(targetMid, animationSpec = tween(duration), label = "bg_mid")
     val glowColor by animateColorAsState(targetGlow, animationSpec = tween(duration), label = "bg_glow")
+    val secondaryGlowColor by animateColorAsState(targetSecondaryGlow, animationSpec = tween(duration), label = "bg_sec_glow")
 
     val driftPhase = if (bg.animatedAmbient && !reducedMotion && bg.mode != BackgroundMode.SOLID_COLOR) {
         val infiniteTransition = rememberInfiniteTransition(label = "ambient_drift")
@@ -71,7 +77,7 @@ fun AmbientBackground(
             initialValue = 0f,
             targetValue = (2.0 * Math.PI).toFloat(),
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 14000, easing = LinearEasing),
+                animation = tween(durationMillis = 16000, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
             label = "drift_phase"
@@ -83,7 +89,7 @@ fun AmbientBackground(
 
     val grainPoints = remember {
         val rng = Random(42019)
-        List(750) {
+        List(900) {
             Triple(rng.nextFloat(), rng.nextFloat(), rng.nextFloat())
         }
     }
@@ -102,7 +108,7 @@ fun AmbientBackground(
     }
 
     Box(modifier = modifier.fillMaxSize().background(deepColor)) {
-        // 1. Blurred Cover Art Layer when Dynamic Artwork mode is active
+        // Layer 1 & 2: Softened blurred album cover or custom image foundation
         if (useBlurredSongCover) {
             Crossfade(
                 targetState = blurredCover,
@@ -115,15 +121,17 @@ fun AmbientBackground(
                         bitmap = bitmap,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
+                        // Restrained cover opacity keeps dark studio mood & prevents bright covers washing out UI
+                        alpha = (0.44f + bg.brightness * 0.12f).coerceIn(0.32f, 0.62f),
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                val panScale = if (bg.animatedAmbient && !reducedMotion) 1.12f else 1.04f
+                                val panScale = if (bg.animatedAmbient && !reducedMotion) 1.14f else 1.06f
                                 scaleX = panScale
                                 scaleY = panScale
                                 if (bg.animatedAmbient && !reducedMotion) {
-                                    translationX = cos(driftPhase) * 16f
-                                    translationY = sin(driftPhase) * 12f
+                                    translationX = cos(driftPhase) * 14f
+                                    translationY = sin(driftPhase) * 10f
                                 }
                             }
                     )
@@ -145,11 +153,11 @@ fun AmbientBackground(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(deepColor.copy(alpha = (0.52f + (1f - bg.brightness) * 0.25f).coerceIn(0.32f, 0.82f)))
+                    .background(deepColor.copy(alpha = (0.56f + (1f - bg.brightness) * 0.24f).coerceIn(0.36f, 0.84f)))
             )
         }
 
-        // 2. Atmospheric lighting, depth scrim, vignette & subtle film grain
+        // Layers 3–7: Concentrated lighting, complementary bloom, lower depth gradient, vignette & dithering
         val hasPhotoBackdrop = (useBlurredSongCover && blurredCover != null) ||
             (bg.mode == BackgroundMode.CUSTOM_IMAGE && !bg.customImageUri.isNullOrBlank())
 
@@ -157,44 +165,43 @@ fun AmbientBackground(
             val w = size.width
             val h = size.height
 
+            val isLightBase = deepColor == colors.deepBackgroundColor && colors.deepBackground == 0xFFD9E3EF
+
             if (!hasPhotoBackdrop) {
-                // Base vertical depth gradient (darker lower region for playback controls legibility)
+                // Foundation vertical gradient
                 drawRect(
                     brush = Brush.verticalGradient(
                         0.0f to deepColor,
-                        0.38f to midColor.copy(alpha = (0.85f * bg.brightness).coerceIn(0.2f, 1f)),
+                        0.36f to midColor.copy(alpha = (0.86f * bg.brightness).coerceIn(0.24f, 1f)),
                         0.68f to deepColor,
-                        1.0f to if (deepColor == colors.deepBackgroundColor && colors.deepBackground == 0xFFD9E3EF) {
-                            midColor
-                        } else {
-                            deepColor
-                        }
+                        1.0f to if (isLightBase) midColor else deepColor
                     )
                 )
             } else if (useBlurredSongCover && blurredCover != null) {
-                // Gentle depth wash so bright covers keep crisp white text & glass contrast
+                // Cinematic studio wash over blurred album cover to preserve concentrated contrast
                 drawRect(
                     brush = Brush.verticalGradient(
-                        0.0f to deepColor.copy(alpha = 0.30f),
-                        0.36f to deepColor.copy(alpha = 0.14f),
-                        0.72f to deepColor.copy(alpha = 0.24f),
-                        1.0f to Color.Black.copy(alpha = 0.42f)
+                        0.0f to deepColor.copy(alpha = 0.56f),
+                        0.36f to deepColor.copy(alpha = 0.28f),
+                        0.68f to deepColor.copy(alpha = 0.52f),
+                        1.0f to deepColor.copy(alpha = 0.78f)
                     )
                 )
             }
 
-            // Atmospheric radial glow centered behind branding & carousel crown
-            val glowMultiplier = if (useBlurredSongCover && blurredCover != null) 0.24f else 0.44f
-            val glowAlpha = (glowMultiplier * bg.ambientGlowIntensity * bg.brightness).coerceIn(0f, 0.85f)
+            // Layer 3 & 4: Concentrated primary spotlight behind central card + secondary complementary glow
+            val glowMultiplier = if (useBlurredSongCover && blurredCover != null) 0.42f else 0.58f
+            val glowAlpha = (glowMultiplier * bg.ambientGlowIntensity * bg.brightness).coerceIn(0f, 0.88f)
             if (glowAlpha > 0.01f && bg.mode != BackgroundMode.SOLID_COLOR) {
-                val centerX = w * 0.5f + cos(driftPhase) * (w * 0.04f)
-                val centerY = h * 0.36f + sin(driftPhase) * (h * 0.02f)
-                val primaryRadius = maxOf(w, h) * 0.64f
+                // Primary radial ambient light concentrated behind the central card
+                val centerX = w * 0.5f + cos(driftPhase) * (w * 0.032f)
+                val centerY = h * 0.37f + sin(driftPhase) * (h * 0.018f)
+                val primaryRadius = maxOf(w, h) * 0.58f
 
                 drawCircle(
                     brush = Brush.radialGradient(
                         0.0f to glowColor.copy(alpha = glowAlpha),
-                        0.45f to midColor.copy(alpha = glowAlpha * 0.58f),
+                        0.42f to midColor.copy(alpha = glowAlpha * 0.55f),
                         1.0f to Color.Transparent,
                         center = Offset(centerX, centerY),
                         radius = primaryRadius
@@ -203,14 +210,14 @@ fun AmbientBackground(
                     center = Offset(centerX, centerY)
                 )
 
-                // Soft highlight crown behind MORPH branding & center card
-                val crownX = w * 0.5f - cos(driftPhase) * (w * 0.06f)
-                val crownY = h * 0.30f
-                val crownRadius = w * 0.68f
+                // Soft luminous crown just behind the hero card & wordmark
+                val crownX = w * 0.5f - cos(driftPhase) * (w * 0.045f)
+                val crownY = h * 0.33f
+                val crownRadius = w * 0.58f
                 drawCircle(
                     brush = Brush.radialGradient(
-                        0.0f to colors.glassHighlightColor.copy(alpha = glowAlpha * 0.18f),
-                        0.55f to glowColor.copy(alpha = glowAlpha * 0.08f),
+                        0.0f to colors.glassHighlightColor.copy(alpha = glowAlpha * 0.16f),
+                        0.52f to glowColor.copy(alpha = glowAlpha * 0.09f),
                         1.0f to Color.Transparent,
                         center = Offset(crownX, crownY),
                         radius = crownRadius
@@ -219,67 +226,88 @@ fun AmbientBackground(
                     center = Offset(crownX, crownY)
                 )
 
-                // Subtle lower-right ambient depth bloom when falling back to gradient
-                if (!hasPhotoBackdrop && (bg.mode == BackgroundMode.DYNAMIC_ARTWORK || bg.ambientGlowIntensity > 0.45f)) {
-                    val secX = w * 0.78f - cos(driftPhase) * (w * 0.05f)
-                    val secY = h * 0.82f + sin(driftPhase) * (h * 0.025f)
-                    val secRadius = maxOf(w, h) * 0.48f
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            0.0f to glowColor.copy(alpha = glowAlpha * 0.28f),
-                            0.55f to midColor.copy(alpha = glowAlpha * 0.12f),
-                            1.0f to Color.Transparent,
-                            center = Offset(secX, secY),
-                            radius = secRadius
-                        ),
-                        radius = secRadius,
-                        center = Offset(secX, secY)
-                    )
-                }
+                // Secondary complementary artwork glow offset for two-tone atmospheric depth
+                val secX = w * 0.24f - cos(driftPhase) * (w * 0.04f)
+                val secY = h * 0.26f + sin(driftPhase) * (h * 0.02f)
+                val secRadius = maxOf(w, h) * 0.44f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0.0f to colors.activeAccentColor.copy(alpha = glowAlpha * 0.18f),
+                        0.50f to secondaryGlowColor.copy(alpha = glowAlpha * 0.14f),
+                        1.0f to Color.Transparent,
+                        center = Offset(secX, secY),
+                        radius = secRadius
+                    ),
+                    radius = secRadius,
+                    center = Offset(secX, secY)
+                )
+
+                // Gentle lower-right ambient fill so bottom zone isn't flat black
+                val lowerX = w * 0.78f + cos(driftPhase) * (w * 0.03f)
+                val lowerY = h * 0.76f
+                val lowerRadius = maxOf(w, h) * 0.42f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0.0f to secondaryGlowColor.copy(alpha = glowAlpha * 0.22f),
+                        0.60f to midColor.copy(alpha = glowAlpha * 0.08f),
+                        1.0f to Color.Transparent,
+                        center = Offset(lowerX, lowerY),
+                        radius = lowerRadius
+                    ),
+                    radius = lowerRadius,
+                    center = Offset(lowerX, lowerY)
+                )
             }
 
-            // Subtle vignette & darkened lower region
+            // Layer 5 & 6: Lower depth gradient (for playback controls legibility) & soft corner vignette
             val vignetteAlpha = bg.vignetteIntensity.coerceIn(0f, 1f)
-            if (vignetteAlpha > 0.01f) {
-                val edgeMult = if (hasPhotoBackdrop) 0.42f else 0.55f
-                val cornerMult = if (hasPhotoBackdrop) 0.68f else 0.88f
+            if (vignetteAlpha > 0.01f && !isLightBase) {
+                val edgeMult = if (hasPhotoBackdrop) 0.48f else 0.58f
+                val cornerMult = if (hasPhotoBackdrop) 0.76f else 0.90f
                 drawRect(
                     brush = Brush.radialGradient(
-                        0.45f to Color.Transparent,
-                        0.85f to deepColor.copy(alpha = vignetteAlpha * edgeMult),
+                        0.42f to Color.Transparent,
+                        0.82f to deepColor.copy(alpha = vignetteAlpha * edgeMult),
                         1.0f to deepColor.copy(alpha = vignetteAlpha * cornerMult),
-                        center = Offset(w * 0.5f, h * 0.44f),
-                        radius = maxOf(w, h) * 0.78f
+                        center = Offset(w * 0.5f, h * 0.40f),
+                        radius = maxOf(w, h) * 0.76f
                     )
                 )
                 drawRect(
                     brush = Brush.verticalGradient(
-                        0.64f to Color.Transparent,
-                        0.86f to deepColor.copy(alpha = vignetteAlpha * 0.38f),
-                        1.0f to deepColor.copy(alpha = vignetteAlpha * 0.68f)
+                        0.56f to Color.Transparent,
+                        0.80f to deepColor.copy(alpha = vignetteAlpha * 0.42f),
+                        1.0f to Color.Black.copy(alpha = vignetteAlpha * 0.52f)
+                    )
+                )
+            } else if (vignetteAlpha > 0.01f && isLightBase) {
+                drawRect(
+                    brush = Brush.radialGradient(
+                        0.50f to Color.Transparent,
+                        1.0f to deepColor.copy(alpha = vignetteAlpha * 0.35f),
+                        center = Offset(w * 0.5f, h * 0.42f),
+                        radius = maxOf(w, h) * 0.78f
                     )
                 )
             }
 
-            // Brightness adjustment veil
+            // Brightness veil
             if (bg.brightness < 0.99f) {
                 drawRect(Color.Black.copy(alpha = ((1f - bg.brightness) * 0.7f).coerceIn(0f, 0.75f)))
             } else if (bg.brightness > 1.01f) {
-                drawRect(Color.White.copy(alpha = ((bg.brightness - 1f) * 0.18f).coerceIn(0f, 0.25f)))
+                drawRect(Color.White.copy(alpha = ((bg.brightness - 1f) * 0.16f).coerceIn(0f, 0.22f)))
             }
 
-            // Subtle film grain texture
-            val grain = bg.grainIntensity.coerceIn(0f, 0.5f)
-            if (grain > 0.015f) {
-                val maxGrainAlpha = grain * 0.14f
-                for ((nx, ny, lum) in grainPoints) {
-                    val color = if (lum > 0.5f) Color.White else Color.Black
-                    drawCircle(
-                        color = color.copy(alpha = maxGrainAlpha * lum),
-                        radius = 1.2f,
-                        center = Offset(nx * w, ny * h)
-                    )
-                }
+            // Layer 7: Subtle film grain / micro-dithering to eliminate gradient banding
+            val grain = bg.grainIntensity.coerceIn(0.015f, 0.5f)
+            val maxGrainAlpha = if (bg.grainIntensity <= 0.01f) 0.018f else grain * 0.13f
+            for ((nx, ny, lum) in grainPoints) {
+                val color = if (lum > 0.5f) Color.White else Color.Black
+                drawCircle(
+                    color = color.copy(alpha = maxGrainAlpha * lum),
+                    radius = 1.15f,
+                    center = Offset(nx * w, ny * h)
+                )
             }
         }
     }

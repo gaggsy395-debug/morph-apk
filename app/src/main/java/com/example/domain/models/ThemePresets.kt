@@ -31,9 +31,10 @@ object ThemePresets {
         ),
         carousel = CarouselSettings(
             arrangement = CarouselArrangement.CLASSIC_COVER_FLOW,
-            glassTransparency = 0.62f,
-            borderOpacity = 0.25f,
-            reflectionIntensity = 0.58f
+            glassTransparency = 0.76f,
+            borderOpacity = 0.28f,
+            reflectionIntensity = 0.48f,
+            shadowIntensity = 0.50f
         )
     )
 
@@ -62,14 +63,14 @@ object ThemePresets {
             animatedAmbient = false
         ),
         carousel = CarouselSettings(
-            glassTransparency = 0.82f,
-            borderOpacity = 0.16f,
-            reflectionIntensity = 0.22f,
-            shadowIntensity = 0.25f
+            glassTransparency = 0.86f,
+            borderOpacity = 0.18f,
+            reflectionIntensity = 0.24f,
+            shadowIntensity = 0.24f
         ),
         playbackBar = PlaybackBarSettings(
             glassTransparency = 0.84f,
-            borderIntensity = 0.18f
+            borderIntensity = 0.20f
         )
     )
 
@@ -91,14 +92,15 @@ object ThemePresets {
         ),
         background = BackgroundSettings(
             mode = BackgroundMode.FIXED_THEME,
-            ambientGlowIntensity = 1.1f,
+            ambientGlowIntensity = 1.05f,
             vignetteIntensity = 0.72f,
             grainIntensity = 0.08f
         ),
         carousel = CarouselSettings(
-            glassTransparency = 0.64f,
-            borderOpacity = 0.26f,
-            reflectionIntensity = 0.55f
+            glassTransparency = 0.76f,
+            borderOpacity = 0.28f,
+            reflectionIntensity = 0.48f,
+            shadowIntensity = 0.50f
         )
     )
 
@@ -120,14 +122,15 @@ object ThemePresets {
         ),
         background = BackgroundSettings(
             mode = BackgroundMode.FIXED_THEME,
-            ambientGlowIntensity = 1.05f,
+            ambientGlowIntensity = 1.0f,
             vignetteIntensity = 0.68f,
             grainIntensity = 0.07f
         ),
         carousel = CarouselSettings(
-            glassTransparency = 0.62f,
-            borderOpacity = 0.25f,
-            reflectionIntensity = 0.6f
+            glassTransparency = 0.76f,
+            borderOpacity = 0.27f,
+            reflectionIntensity = 0.50f,
+            shadowIntensity = 0.48f
         )
     )
 
@@ -154,14 +157,14 @@ object ThemePresets {
             grainIntensity = 0.03f
         ),
         carousel = CarouselSettings(
-            glassTransparency = 0.58f,
-            borderOpacity = 0.55f,
-            reflectionIntensity = 0.72f,
-            shadowIntensity = 0.28f
+            glassTransparency = 0.74f,
+            borderOpacity = 0.52f,
+            reflectionIntensity = 0.62f,
+            shadowIntensity = 0.24f
         ),
         playbackBar = PlaybackBarSettings(
-            glassTransparency = 0.64f,
-            borderIntensity = 0.50f
+            glassTransparency = 0.76f,
+            borderIntensity = 0.48f
         )
     )
 
@@ -185,12 +188,13 @@ object ThemePresets {
             mode = BackgroundMode.FIXED_THEME,
             ambientGlowIntensity = 0.95f,
             vignetteIntensity = 0.76f,
-            grainIntensity = 0.24f
+            grainIntensity = 0.22f
         ),
         carousel = CarouselSettings(
-            glassTransparency = 0.66f,
-            borderOpacity = 0.24f,
-            reflectionIntensity = 0.42f,
+            glassTransparency = 0.78f,
+            borderOpacity = 0.26f,
+            reflectionIntensity = 0.40f,
+            shadowIntensity = 0.48f,
             fallbackArtworkStyle = FallbackArtworkStyle.ANALOG_TEXTURE
         ),
         typography = TypographySettings(

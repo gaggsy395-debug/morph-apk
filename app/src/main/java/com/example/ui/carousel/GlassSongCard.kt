@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.border
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -47,6 +48,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp as lerpColor
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -78,6 +81,7 @@ fun GlassSongCard(
     cardWidth: Dp,
     cardHeight: Dp,
     brightness: Float,
+    focusFactor: Float = 1f,
     isPlayingSong: Boolean,
     isFocused: Boolean,
     isFavorite: Boolean = false,
@@ -96,6 +100,11 @@ fun GlassSongCard(
         TextAlign.Start -> Alignment.Start
         TextAlign.End -> Alignment.End
         else -> Alignment.CenterHorizontally
+    }
+    val textBoxAlignment = when (typo.textAlignment.textAlign) {
+        TextAlign.Start -> Alignment.TopStart
+        TextAlign.End -> Alignment.TopEnd
+        else -> Alignment.TopCenter
     }
     val rowArrangement = when (typo.textAlignment.textAlign) {
         TextAlign.Start -> Arrangement.Start
@@ -132,11 +141,41 @@ fun GlassSongCard(
         prevFavorite = isFavorite
     }
 
-    val dimOverlayAlpha = (1f - brightness).coerceIn(0f, 0.78f)
+    val isLightTheme = colors.deepBackgroundColor.luminance() > 0.45f
     val glassAlpha = carousel.glassTransparency.coerceIn(0.15f, 0.95f)
+    val clampedFocus = focusFactor.coerceIn(0f, 1f)
+
+    // Layer 1 (Smoked-glass occlusion foundation): high opacity on focused & near cards eliminates neighbor bleed-through
+    val foundationBaseColor = if (isLightTheme) {
+        colors.glassSurfaceColor
+    } else {
+        lerpColor(colors.deepBackgroundColor, colors.glassSurfaceColor, 0.42f)
+    }
+    val focusedOcclusion = (0.89f + glassAlpha * 0.08f).coerceIn(0.89f, 0.97f)
+    val sideOcclusion = (0.82f + glassAlpha * 0.11f).coerceIn(0.82f, 0.94f)
+    val foundationAlpha = sideOcclusion + (focusedOcclusion - sideOcclusion) * clampedFocus
+
+    // Layer 2 (Tinted glass gradient): luminous top tint transitioning into deeper bottom smoked glass
+    val glassTintTop = colors.glassSurfaceColor.copy(alpha = (0.58f + glassAlpha * 0.28f).coerceIn(0.45f, 0.88f))
+    val glassTintBottom = if (isLightTheme) {
+        colors.secondaryNavyColor.copy(alpha = (0.55f + glassAlpha * 0.30f).coerceIn(0.45f, 0.88f))
+    } else {
+        lerpColor(colors.midnightNavyColor, colors.glassSurfaceColor, 0.32f)
+            .copy(alpha = (0.68f + glassAlpha * 0.24f).coerceIn(0.55f, 0.94f))
+    }
+
+    val dimOverlayAlpha = (1f - brightness).coerceIn(0f, 0.72f)
     val borderAlpha = carousel.borderOpacity.coerceIn(0f, 0.8f)
+    val effectiveBorderAlpha = borderAlpha * (0.62f + 0.38f * clampedFocus)
+    val topEdgeColor = if (isPlayingSong && clampedFocus > 0.5f) {
+        lerpColor(colors.glassHighlightColor, colors.activeAccentColor, 0.28f)
+    } else {
+        colors.glassHighlightColor
+    }
+
     val effectiveShadow = carousel.shadowIntensity.coerceIn(0f, 1f) *
-        (if (isFocused) 1.0f else 0.72f * brightness.coerceIn(0.45f, 1f))
+        (0.56f + 0.44f * clampedFocus) *
+        brightness.coerceIn(0.48f, 1f)
 
     Box(
         contentAlignment = Alignment.Center,
@@ -146,21 +185,21 @@ fun GlassSongCard(
                 shadowIntensity = effectiveShadow,
                 surfaceWidth = cardWidth,
                 surfaceHeight = cardHeight,
-                elevationScale = if (isFocused) 1.0f else 0.76f,
+                elevationScale = 0.72f + 0.28f * clampedFocus,
                 backgroundColor = colors.deepBackgroundColor
             )
     ) {
         Surface(
             shape = shape,
-            color = colors.glassSurfaceColor.copy(alpha = glassAlpha),
-            border = if (borderAlpha > 0.01f) {
+            color = foundationBaseColor.copy(alpha = foundationAlpha),
+            border = if (effectiveBorderAlpha > 0.01f) {
                 BorderStroke(
-                    width = if (isFocused) 0.95.dp else 0.75.dp,
+                    width = if (isFocused) 0.9.dp else 0.7.dp,
                     brush = Brush.linearGradient(
-                        0.0f to colors.glassHighlightColor.copy(alpha = (borderAlpha * 1.9f).coerceAtMost(0.95f)),
-                        0.32f to colors.glassHighlightColor.copy(alpha = borderAlpha * 0.95f),
-                        0.72f to colors.glassHighlightColor.copy(alpha = borderAlpha * 0.35f),
-                        1.0f to colors.glassHighlightColor.copy(alpha = borderAlpha * 0.22f)
+                        0.0f to topEdgeColor.copy(alpha = (effectiveBorderAlpha * 1.75f).coerceAtMost(0.88f)),
+                        0.30f to colors.glassHighlightColor.copy(alpha = effectiveBorderAlpha * 0.95f),
+                        0.70f to colors.glassHighlightColor.copy(alpha = effectiveBorderAlpha * 0.32f),
+                        1.0f to colors.glassHighlightColor.copy(alpha = effectiveBorderAlpha * 0.16f)
                     )
                 )
             } else null,
@@ -186,27 +225,45 @@ fun GlassSongCard(
                     } else null
                 )
                 .drawWithContent {
+                    // Tinted glass body & subtle internal top illumination before foreground content
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0f to glassTintTop,
+                            0.55f to colors.glassSurfaceColor.copy(alpha = 0.36f),
+                            1f to glassTintBottom
+                        )
+                    )
+                    if (!isLightTheme) {
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0f to colors.glassHighlightColor.copy(alpha = 0.065f * (0.4f + 0.6f * clampedFocus)),
+                                0.35f to Color.Transparent,
+                                1f to Color.Black.copy(alpha = 0.12f)
+                            )
+                        )
+                    }
+
                     drawContent()
 
-                    // Directional specular highlight along upper-left glass edge
+                    // Layer 3: Controlled diagonal glass reflection (never washes out artwork or typography)
                     if (carousel.reflectionIntensity > 0.01f) {
-                        val refAlpha = carousel.reflectionIntensity * 0.14f
+                        val refAlpha = carousel.reflectionIntensity * (0.055f + 0.045f * clampedFocus)
                         drawRect(
                             brush = Brush.linearGradient(
                                 colors = listOf(
                                     colors.glassHighlightColor.copy(alpha = refAlpha),
                                     Color.Transparent,
-                                    colors.glassHighlightColor.copy(alpha = refAlpha * 0.25f)
+                                    colors.glassHighlightColor.copy(alpha = refAlpha * 0.18f)
                                 ),
                                 start = Offset(0f, 0f),
-                                end = Offset(size.width * 0.8f, size.height * 0.5f)
+                                end = Offset(size.width * 0.78f, size.height * 0.48f)
                             )
                         )
                     }
 
-                    // Spatial brightness falloff for receding side cards
+                    // Layer 4: Spatial brightness falloff for receding side cards
                     if (dimOverlayAlpha > 0.01f) {
-                        drawRect(color = colors.deepBackgroundColor.copy(alpha = dimOverlayAlpha * 0.82f))
+                        drawRect(color = colors.deepBackgroundColor.copy(alpha = dimOverlayAlpha * 0.84f))
                     }
                 }
         ) {
@@ -215,17 +272,22 @@ fun GlassSongCard(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(
-                        horizontal = (cardWidth * 0.072f).coerceAtLeast(10.dp),
-                        vertical = (cardHeight * 0.048f).coerceAtLeast(10.dp)
+                        horizontal = (cardWidth * 0.068f).coerceIn(11.dp, 16.dp),
+                        vertical = (cardHeight * 0.044f).coerceIn(11.dp, 16.dp)
                     )
             ) {
-                // Square album artwork
+                // Square album artwork with delicate hairline rim so dark covers stay distinct from smoked glass
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(1f)
                         .clip(artShape)
-                        .background(colors.secondaryNavyColor.copy(alpha = 0.65f))
+                        .background(colors.secondaryNavyColor.copy(alpha = 0.72f))
+                        .border(
+                            width = 0.6.dp,
+                            color = colors.glassHighlightColor.copy(alpha = if (isLightTheme) 0.25f else 0.14f),
+                            shape = artShape
+                        )
                 ) {
                     if (artworkRequest != null) {
                         AsyncImage(
@@ -259,7 +321,7 @@ fun GlassSongCard(
                                         scaleY = bloomScale.value
                                     }
                                     .clip(CircleShape)
-                                    .background(colors.midnightNavyColor.copy(alpha = 0.65f))
+                                    .background(colors.midnightNavyColor.copy(alpha = 0.68f))
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Favorite,
@@ -272,56 +334,63 @@ fun GlassSongCard(
                     }
                 }
 
-                Spacer(modifier = Modifier.height((cardHeight * 0.045f).coerceAtLeast(10.dp)))
+                Spacer(modifier = Modifier.height((cardHeight * 0.036f).coerceIn(8.dp, 13.dp)))
 
-                // Song title & artist
-                if (carousel.showCardText) {
-                    Column(
-                        horizontalAlignment = horizontalAlign,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = song.title,
-                            fontFamily = fontFamily,
-                            fontWeight = typo.fontWeight.weight,
-                            fontSize = typo.titleSizeSp.sp,
-                            lineHeight = (typo.titleSizeSp + 4f).sp,
-                            letterSpacing = typo.letterSpacingSp.sp,
-                            textAlign = typo.textAlignment.textAlign,
-                            color = if (isPlayingSong && isFocused) {
-                                colors.primaryTextColor
-                            } else {
-                                colors.primaryTextColor.copy(alpha = 0.94f)
-                            },
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Text(
-                            text = song.artist,
-                            fontFamily = fontFamily,
-                            fontWeight = FontWeight.Normal,
-                            fontSize = typo.artistSizeSp.sp,
-                            lineHeight = (typo.artistSizeSp + 3f).sp,
-                            letterSpacing = (typo.letterSpacingSp * 0.5f).sp,
-                            textAlign = typo.textAlignment.textAlign,
-                            color = colors.secondaryTextColor,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                // Song title & artist inside weight(1f) container so long titles/artists never collide with footer
+                Box(
+                    contentAlignment = textBoxAlignment,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    if (carousel.showCardText) {
+                        Column(
+                            horizontalAlignment = horizontalAlign,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 4.dp)
+                        ) {
+                            Text(
+                                text = song.title,
+                                fontFamily = fontFamily,
+                                fontWeight = typo.fontWeight.weight,
+                                fontSize = typo.titleSizeSp.sp,
+                                lineHeight = (typo.titleSizeSp + 3.5f).sp,
+                                letterSpacing = typo.letterSpacingSp.sp,
+                                textAlign = typo.textAlignment.textAlign,
+                                color = if (isPlayingSong && isFocused) {
+                                    colors.primaryTextColor
+                                } else {
+                                    colors.primaryTextColor.copy(alpha = 0.94f)
+                                },
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = song.artist,
+                                fontFamily = fontFamily,
+                                fontWeight = FontWeight.Normal,
+                                fontSize = typo.artistSizeSp.sp,
+                                lineHeight = (typo.artistSizeSp + 2.8f).sp,
+                                letterSpacing = (typo.letterSpacingSp * 0.45f).sp,
+                                textAlign = typo.textAlignment.textAlign,
+                                color = colors.secondaryTextColor.copy(alpha = 0.86f),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
                 }
-
-                Spacer(modifier = Modifier.weight(1f))
 
                 // Subtle MORPH signature footer mark + quiet favorite heart indicator
                 if (carousel.showCardBranding || isFocused || isFavorite) {
                     val footerColor = if (isPlayingSong && isFocused) {
-                        colors.activeAccentColor.copy(alpha = 0.9f)
+                        colors.activeAccentColor.copy(alpha = 0.88f)
                     } else {
-                        colors.secondaryTextColor.copy(alpha = 0.72f)
+                        colors.secondaryTextColor.copy(alpha = 0.64f)
                     }
                     val heartScale by animateFloatAsState(
                         targetValue = if (isFavorite) 1.08f else 0.95f,
@@ -342,14 +411,14 @@ fun GlassSongCard(
                                 horizontalArrangement = rowArrangement,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                MorphMiniGlyph(color = footerColor, modifier = Modifier.size(13.dp))
+                                MorphMiniGlyph(color = footerColor, modifier = Modifier.size(12.dp))
                                 Spacer(modifier = Modifier.width(5.dp))
                                 Text(
                                     text = "MORPH",
                                     fontFamily = MorphFonts.SpaceGrotesk,
                                     fontWeight = FontWeight.Medium,
-                                    fontSize = 10.sp,
-                                    letterSpacing = 0.9.sp,
+                                    fontSize = 9.5.sp,
+                                    letterSpacing = 1.1.sp,
                                     color = footerColor,
                                     maxLines = 1
                                 )
@@ -386,10 +455,10 @@ fun GlassSongCard(
                                     tint = if (isFavorite) {
                                         colors.activeAccentColor
                                     } else {
-                                        colors.secondaryTextColor.copy(alpha = 0.55f)
+                                        colors.secondaryTextColor.copy(alpha = 0.50f)
                                     },
                                     modifier = Modifier
-                                        .size(15.dp)
+                                        .size(14.5.dp)
                                         .graphicsLayer {
                                             scaleX = heartScale
                                             scaleY = heartScale

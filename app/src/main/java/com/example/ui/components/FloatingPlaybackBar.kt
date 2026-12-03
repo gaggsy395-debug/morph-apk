@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -33,12 +34,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp as lerpColor
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -90,11 +96,20 @@ fun FloatingPlaybackBar(
     }
 
     val isBottomProgress = bar.progressStyle == ProgressIndicatorStyle.BOTTOM_LINE
+    val isLightTheme = colors.deepBackgroundColor.luminance() > 0.45f
 
     val barShadowIntensity = if (theme.carousel.shadowIntensity <= 0.01f) {
         0f
     } else {
-        (0.38f + theme.carousel.shadowIntensity * 0.52f).coerceIn(0f, 0.95f)
+        (0.24f + theme.carousel.shadowIntensity * 0.36f).coerceIn(0f, 0.72f)
+    }
+
+    val glassAlpha = bar.glassTransparency.coerceIn(0.2f, 0.95f)
+    val capsuleBaseColor = if (isLightTheme) {
+        colors.glassSurfaceColor.copy(alpha = (0.72f + glassAlpha * 0.22f).coerceIn(0.65f, 0.95f))
+    } else {
+        lerpColor(colors.deepBackgroundColor, colors.glassSurfaceColor, 0.56f)
+            .copy(alpha = (0.76f + glassAlpha * 0.16f).coerceIn(0.72f, 0.94f))
     }
 
     Box(
@@ -105,7 +120,7 @@ fun FloatingPlaybackBar(
             .floatingGlassShadow(
                 cornerRadius = bar.cornerRadiusDp.dp,
                 shadowIntensity = barShadowIntensity,
-                elevationScale = 0.85f,
+                elevationScale = 0.72f,
                 backgroundColor = colors.deepBackgroundColor
             )
             .testTag("floating_playback_bar")
@@ -116,21 +131,21 @@ fun FloatingPlaybackBar(
             colors.glassHighlightColor
         }
         val topBorderAlpha = if (playbackState.favoritesOnlyMode) {
-            0.62f
+            0.58f
         } else {
-            (bar.borderIntensity * 1.5f).coerceAtMost(0.9f)
+            (bar.borderIntensity * 1.45f).coerceAtMost(0.75f)
         }
         val bottomBorderAlpha = if (playbackState.favoritesOnlyMode) {
-            0.28f
+            0.24f
         } else {
-            bar.borderIntensity * 0.3f
+            bar.borderIntensity * 0.24f
         }
         Surface(
             shape = shape,
-            color = colors.glassSurfaceColor.copy(alpha = bar.glassTransparency),
+            color = capsuleBaseColor,
             border = if (bar.borderIntensity > 0.01f || playbackState.favoritesOnlyMode) {
                 BorderStroke(
-                    width = if (playbackState.favoritesOnlyMode) 1.dp else 0.85.dp,
+                    width = if (playbackState.favoritesOnlyMode) 0.95.dp else 0.8.dp,
                     brush = Brush.verticalGradient(
                         0f to activeBorderColor.copy(alpha = topBorderAlpha),
                         1f to activeBorderColor.copy(alpha = bottomBorderAlpha)
@@ -154,12 +169,24 @@ fun FloatingPlaybackBar(
                         onToggleFavoritesFilter()
                     }
                 )
+                .drawWithContent {
+                    if (!isLightTheme) {
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0f to colors.glassHighlightColor.copy(alpha = 0.055f),
+                                0.45f to Color.Transparent,
+                                1f to Color.Black.copy(alpha = 0.14f)
+                            )
+                        )
+                    }
+                    drawContent()
+                }
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 10.dp)
+                    .padding(horizontal = 11.dp)
             ) {
                 if (bar.showArtworkThumbnail) {
                     val thumbSize = (bar.heightDp - 16f).coerceIn(30f, 46f).dp
@@ -169,6 +196,11 @@ fun FloatingPlaybackBar(
                             .size(thumbSize)
                             .clip(thumbShape)
                             .background(colors.secondaryNavyColor)
+                            .border(
+                                width = 0.5.dp,
+                                color = colors.glassHighlightColor.copy(alpha = if (isLightTheme) 0.22f else 0.14f),
+                                shape = thumbShape
+                            )
                     ) {
                         if (song != null && artRequest != null) {
                             AsyncImage(
@@ -198,7 +230,7 @@ fun FloatingPlaybackBar(
                         text = song?.title ?: "No track selected",
                         fontFamily = fontFamily,
                         fontWeight = FontWeight.Medium,
-                        fontSize = 13.sp,
+                        fontSize = 13.5.sp,
                         color = colors.primaryTextColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -209,7 +241,7 @@ fun FloatingPlaybackBar(
                             fontFamily = fontFamily,
                             fontWeight = FontWeight.Normal,
                             fontSize = 11.sp,
-                            color = colors.secondaryTextColor,
+                            color = colors.secondaryTextColor.copy(alpha = 0.85f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -217,11 +249,11 @@ fun FloatingPlaybackBar(
                 }
 
                 if (song != null) {
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(30.dp)
+                            .size(28.dp)
                             .clip(CircleShape)
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
@@ -246,9 +278,9 @@ fun FloatingPlaybackBar(
                             tint = if (isFavorite) {
                                 colors.activeAccentColor
                             } else {
-                                colors.secondaryTextColor.copy(alpha = 0.58f)
+                                colors.secondaryTextColor.copy(alpha = 0.54f)
                             },
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.5.dp)
                         )
                     }
                 }
@@ -262,7 +294,7 @@ fun FloatingPlaybackBar(
                 }
 
                 if (bar.showDuration) {
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(7.dp))
                     val timeLabel = if (previewSeekMs != null) {
                         TimeFormatter.formatDuration(activePositionMs)
                     } else if (durationMs > 0L) {
@@ -272,10 +304,15 @@ fun FloatingPlaybackBar(
                     }
                     Text(
                         text = timeLabel,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
                         fontFamily = MorphFonts.JetBrainsMono,
                         fontWeight = FontWeight.Medium,
                         fontSize = 10.sp,
-                        color = if (previewSeekMs != null) colors.activeAccentColor else colors.secondaryTextColor,
+                        color = if (previewSeekMs != null) {
+                            colors.activeAccentColor
+                        } else {
+                            colors.secondaryTextColor.copy(alpha = 0.88f)
+                        },
                         maxLines = 1
                     )
                 }

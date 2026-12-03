@@ -110,8 +110,8 @@ fun CoverFlowCarousel(
         val availableHeight = maxHeight
 
         val widthByScreen = availableWidth * carousel.cardWidthFraction
-        val maxByHeight = availableHeight / carousel.cardAspectRatio
-        val cardWidth = minOf(widthByScreen, maxByHeight).coerceIn(132.dp, 260.dp)
+        val maxByHeight = (availableHeight * 0.96f) / carousel.cardAspectRatio
+        val cardWidth = minOf(widthByScreen, maxByHeight).coerceIn(140.dp, 272.dp)
         val cardHeight = cardWidth * carousel.cardAspectRatio
 
         if (songs.isEmpty()) {
@@ -281,12 +281,14 @@ fun CoverFlowCarousel(
                     )
 
                     if (transform.alpha > 0.01f) {
+                        val focusFactor = (1f - absDist).coerceIn(0f, 1f)
                         GlassSongCard(
                             song = song,
                             theme = theme,
                             cardWidth = cardWidth,
                             cardHeight = cardHeight,
                             brightness = transform.brightness,
+                            focusFactor = focusFactor,
                             isPlayingSong = song.id == playingSongId,
                             isFocused = index == focusedIndex && absDist < 0.35f,
                             isFavorite = song.id in favoriteSongIds,
@@ -361,7 +363,7 @@ private fun computeCardTransform(
     val c = theme.carousel
     val reducedMotion = theme.behavior.reducedMotion
     val signDir = sign(distance)
-    val camDist = (14f * density) / c.perspectiveDepth.coerceIn(0.5f, 1.8f)
+    val camDist = (10.5f * density) / c.perspectiveDepth.coerceIn(0.5f, 1.8f)
 
     if (c.arrangement == CarouselArrangement.SINGLE_CARD) {
         val alpha = (1f - absDist * 1.15f).coerceIn(0f, 1f)
@@ -378,26 +380,28 @@ private fun computeCardTransform(
     }
 
     val maxVisibleHalf = (c.visibleCardCount - 1) / 2f
+    // Keep ±1 and ±2 cards physically solid so cards behind don't ghost through; fade smoothly at outer edges
     val fadeOutAlpha = if (absDist <= maxVisibleHalf) {
         when {
-            absDist <= 1f -> lerp(1f, 0.85f, absDist)
-            absDist <= 2f -> lerp(0.85f, 0.60f, absDist - 1f)
-            else -> lerp(0.60f, 0.38f, (absDist - 2f).coerceIn(0f, 1f))
+            absDist <= 1f -> lerp(1f, 0.96f, absDist)
+            absDist <= 2f -> lerp(0.96f, 0.82f, absDist - 1f)
+            else -> lerp(0.82f, 0.45f, (absDist - 2f).coerceIn(0f, 1f))
         }
     } else {
-        lerp(0.60f, 0f, ((absDist - maxVisibleHalf) / 0.8f).coerceIn(0f, 1f))
+        lerp(0.82f, 0f, ((absDist - maxVisibleHalf) / 0.75f).coerceIn(0f, 1f))
     }
 
+    val outerTargetScale = (c.sideCardScale * 0.835f).coerceIn(0.66f, 0.78f)
     val baseScale = when {
         absDist <= 1f -> lerp(1f, c.sideCardScale, absDist)
-        absDist <= 2f -> lerp(c.sideCardScale, (c.sideCardScale * 0.833f).coerceAtLeast(0.56f), absDist - 1f)
-        else -> (c.sideCardScale * 0.833f - (absDist - 2f) * 0.1f).coerceAtLeast(0.48f)
+        absDist <= 2f -> lerp(c.sideCardScale, outerTargetScale, absDist - 1f)
+        else -> (outerTargetScale - (absDist - 2f) * 0.09f).coerceAtLeast(0.54f)
     }
 
     val brightness = when {
-        absDist <= 1f -> lerp(1f, 0.78f, absDist)
-        absDist <= 2f -> lerp(0.78f, 0.55f, absDist - 1f)
-        else -> 0.45f
+        absDist <= 1f -> lerp(1f, 0.72f, absDist)
+        absDist <= 2f -> lerp(0.72f, 0.48f, absDist - 1f)
+        else -> 0.38f
     }
 
     val spacing = c.cardSpacingFactor
@@ -405,17 +409,17 @@ private fun computeCardTransform(
 
     return when (c.arrangement) {
         CarouselArrangement.CLASSIC_COVER_FLOW -> {
-            // Concave amphitheater perspective matching Midnight Glass reference:
+            // Concave amphitheater perspective:
             // Left cards angle outward-left (rotationY > 0), right cards angle outward-right (rotationY < 0)
-            val outerAngle = (baseAngle * 1.45f).coerceAtMost(54f)
+            val outerAngle = (baseAngle * 1.46f).coerceIn(42f, 55f)
             val rotY = -signDir * when {
                 absDist <= 1f -> lerp(0f, baseAngle, absDist)
                 else -> lerp(baseAngle, outerAngle, (absDist - 1f).coerceIn(0f, 1f))
             }
             val offsetX = signDir * spacing * cardWidthPx * when {
-                absDist <= 1f -> absDist * 0.58f
-                absDist <= 2f -> 0.58f + (absDist - 1f) * 0.44f
-                else -> 1.02f + (absDist - 2f) * 0.38f
+                absDist <= 1f -> absDist * 0.57f
+                absDist <= 2f -> 0.57f + (absDist - 1f) * 0.40f
+                else -> 0.97f + (absDist - 2f) * 0.34f
             }
             CardTransform(
                 translationX = offsetX,

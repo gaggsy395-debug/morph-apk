@@ -156,10 +156,10 @@ fun MorphPlayerScreen(
                     .navigationBarsPadding()
             ) {
                 val totalHeight = maxHeight
-                val topSpacerHeight = (totalHeight * 0.055f).coerceIn(18.dp, 46.dp)
-                val midBreathingHeight = (totalHeight * 0.036f).coerceIn(14.dp, 32.dp)
-                val controlsGapHeight = (totalHeight * 0.026f).coerceIn(12.dp, 26.dp)
-                val bottomSafeSpacer = (totalHeight * 0.032f).coerceIn(14.dp, 30.dp)
+                val topSpacerHeight = (totalHeight * 0.022f).coerceIn(8.dp, 22.dp)
+                val midBreathingHeight = (totalHeight * 0.022f).coerceIn(10.dp, 22.dp)
+                val controlsGapHeight = (totalHeight * 0.022f).coerceIn(10.dp, 20.dp)
+                val bottomSafeSpacer = (totalHeight * 0.026f).coerceIn(12.dp, 24.dp)
 
                 // Top-left minimal search & top-right minimal settings buttons (hidden during layout editing)
                 if (!isLayoutEditorOpen) {
@@ -168,14 +168,14 @@ fun MorphPlayerScreen(
                         onClick = viewModel::openSearch,
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .padding(top = 4.dp, start = 12.dp)
+                            .padding(top = 6.dp, start = 12.dp)
                     )
                     MinimalSettingsButton(
                         theme = adaptedTheme,
                         onClick = viewModel::openSettings,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(top = 4.dp, end = 12.dp)
+                            .padding(top = 6.dp, end = 12.dp)
                     )
                 }
 
@@ -183,9 +183,9 @@ fun MorphPlayerScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    Spacer(modifier = Modifier.height(topSpacerHeight + 20.dp))
+                    Spacer(modifier = Modifier.height(topSpacerHeight + 10.dp))
 
-                    // Branding (8–23% vertical zone)
+                    // Branding (top visual zone)
                     if (adaptedTheme.visibility.showBranding) {
                         EditableComponentFrame(
                             element = EditableLayoutElement.BRANDING,
@@ -204,13 +204,13 @@ fun MorphPlayerScreen(
                             },
                             modifier = Modifier
                                 .offset(y = adaptedTheme.positions.brandingOffsetYDp.dp)
-                                .padding(horizontal = 24.dp, vertical = 4.dp)
+                                .padding(horizontal = 24.dp, vertical = 2.dp)
                         ) {
                             MorphWordmark(theme = adaptedTheme)
                         }
                     }
 
-                    Spacer(modifier = Modifier.height((totalHeight * 0.022f).coerceIn(10.dp, 20.dp)))
+                    Spacer(modifier = Modifier.height((totalHeight * 0.016f).coerceIn(8.dp, 16.dp)))
 
                     // Signature 3D Cover-Flow Carousel (dominant 23–64% vertical zone)
                     EditableComponentFrame(

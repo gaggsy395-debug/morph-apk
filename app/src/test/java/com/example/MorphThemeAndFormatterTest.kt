@@ -104,4 +104,31 @@ class MorphThemeAndFormatterTest {
             com.example.core.design.DynamicThemeResolver.resolveColors(disabledAdaptive, song)
         )
     }
+
+    @Test
+    fun `refined defaults keep 3d carousel balanced and dynamic background deep`() {
+        val defaults = ThemePresets.MidnightGlass
+        assertTrue(defaults.carousel.rotationAngleDeg in 30f..38f)
+        assertTrue(defaults.carousel.sideCardScale in 0.84f..0.90f)
+        assertTrue(defaults.carousel.glassTransparency >= 0.74f)
+        assertTrue(defaults.carousel.shadowIntensity <= 0.60f)
+
+        val brightSong = Song(
+            id = "bright",
+            contentUri = "uri://bright",
+            title = "Daylight",
+            artist = "Neon Echo",
+            album = "Prism",
+            durationMs = 190_000L,
+            dominantColor = 0xFFFFF4D6L,
+            accentColor = 0xFFFFFFFFL,
+            mutedColor = 0xFFE6C88AL
+        )
+        val resolved = com.example.core.design.DynamicThemeResolver.resolveColors(defaults, brightSong)
+        val deepR = ((resolved.deepBackground ushr 16) and 0xFF) / 255f
+        val deepG = ((resolved.deepBackground ushr 8) and 0xFF) / 255f
+        val deepB = (resolved.deepBackground and 0xFF) / 255f
+        val maxChannel = maxOf(deepR, deepG, deepB)
+        assertTrue("Deep background must remain dark even for bright covers", maxChannel < 0.25f)
+    }
 }
