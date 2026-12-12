@@ -74,7 +74,58 @@ object MagicShuffleEngine {
         return result
     }
 
-    private fun recordHistory(
+    /**
+     * Dynamically picks the next random song while playing, avoiding already-played
+     * tracks in the current cycle and immediate artist/album repetition without
+     * altering the visible list/carousel order.
+     */
+    fun pickNext(
+        library: List<Song>,
+        currentSong: Song?,
+        playedSongIds: Set<String>,
+        recentArtists: ArrayDeque<String> = ArrayDeque(),
+        recentAlbums: ArrayDeque<String> = ArrayDeque(),
+        random: Random = Random.Default
+    ): Song? {
+        if (library.isEmpty()) return null
+        if (library.size == 1) return library.first()
+
+        val unplayed = library.filter { it.id != currentSong?.id && it.id !in playedSongIds }
+        val candidates = if (unplayed.isNotEmpty()) {
+            unplayed
+        } else {
+            library.filter { it.id != currentSong?.id }
+        }
+        if (candidates.isEmpty()) return library.first()
+        if (candidates.size == 1) return candidates.first()
+        if (currentSong == null) return candidates[random.nextInt(candidates.size)]
+
+        val sampleCount = min(candidates.size, 48)
+        var bestSong = candidates[0]
+        var bestScore = Double.NEGATIVE_INFINITY
+
+        for (step in 0 until sampleCount) {
+            val candidate = if (candidates.size <= 48) {
+                candidates[step]
+            } else {
+                candidates[random.nextInt(candidates.size)]
+            }
+            val score = scoreCandidate(
+                previous = currentSong,
+                candidate = candidate,
+                recentArtists = recentArtists,
+                recentAlbums = recentAlbums,
+                random = random
+            )
+            if (score > bestScore) {
+                bestScore = score
+                bestSong = candidate
+            }
+        }
+        return bestSong
+    }
+
+    fun recordHistory(
         song: Song,
         recentArtists: ArrayDeque<String>,
         recentAlbums: ArrayDeque<String>

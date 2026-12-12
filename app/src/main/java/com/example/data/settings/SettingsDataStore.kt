@@ -132,8 +132,8 @@ class SettingsDataStore(private val context: Context) {
         context.morphDataStore.edit { prefs ->
             if (songId != null) {
                 prefs[Keys.LAST_SONG_ID] = songId
+                prefs[Keys.LAST_POSITION_MS] = positionMs.coerceAtLeast(0L)
             }
-            prefs[Keys.LAST_POSITION_MS] = positionMs
             prefs[Keys.SHUFFLE_ENABLED] = shuffleMode != ShuffleMode.OFF
             prefs[Keys.SHUFFLE_MODE] = shuffleMode.ordinal
             prefs[Keys.REPEAT_MODE] = repeatMode.ordinal

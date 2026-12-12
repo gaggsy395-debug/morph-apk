@@ -105,6 +105,8 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     private var lastSyncedPlayingSongId: String? = null
+    private var hasSyncedInitialFocus = false
+    private var pendingUserSkipSync = false
     private var cueJob: kotlinx.coroutines.Job? = null
 
     init {
@@ -132,18 +134,26 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Auto-sync carousel when track advances automatically unless user is actively dragging
+        // Auto-sync carousel on initial memory restore, explicit skips, or track auto-advance
         viewModelScope.launch {
             combine(playbackState, queueSongs, activeTheme) { pState, queue, theme ->
                 Triple(pState, queue, theme)
             }.collect { (pState, queue, theme) ->
                 val playingId = pState.currentSong?.id
-                if (playingId != null && playingId != lastSyncedPlayingSongId) {
-                    lastSyncedPlayingSongId = playingId
-                    if (theme.behavior.autoSyncCarouselOnTrackChange && !_isCarouselDragging.value) {
+                if (playingId != null) {
+                    val trackChanged = playingId != lastSyncedPlayingSongId
+                    val shouldInitialSync = !hasSyncedInitialFocus
+                    if (shouldInitialSync || trackChanged) {
                         val idx = queue.indexOfFirst { it.id == playingId }
                         if (idx >= 0) {
-                            _focusedIndex.value = idx
+                            lastSyncedPlayingSongId = playingId
+                            if ((shouldInitialSync || pendingUserSkipSync || theme.behavior.autoSyncCarouselOnTrackChange) && !_isCarouselDragging.value) {
+                                _focusedIndex.value = idx
+                            }
+                            if (shouldInitialSync) {
+                                hasSyncedInitialFocus = true
+                            }
+                            pendingUserSkipSync = false
                         }
                     }
                 }
@@ -210,18 +220,22 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
     fun togglePlayPause() = playbackController.togglePlayPause()
 
     fun skipNext() {
+        pendingUserSkipSync = true
         playbackController.skipNext()
         val idx = playbackState.value.currentQueueIndex
         if (idx >= 0) _focusedIndex.value = idx
     }
 
     fun skipPrevious() {
+        pendingUserSkipSync = true
         playbackController.skipPrevious()
         val idx = playbackState.value.currentQueueIndex
         if (idx >= 0) _focusedIndex.value = idx
     }
 
     fun seekTo(positionMs: Long) = playbackController.seekTo(positionMs)
+
+    fun persistPlaybackMemory() = playbackController.persistMemoryNow()
 
     fun toggleShuffle() {
         val prevFocusedId = focusedSong.value?.id

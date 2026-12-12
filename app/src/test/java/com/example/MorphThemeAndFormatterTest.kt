@@ -131,4 +131,67 @@ class MorphThemeAndFormatterTest {
         val maxChannel = maxOf(deepR, deepG, deepB)
         assertTrue("Deep background must remain dark even for bright covers", maxChannel < 0.25f)
     }
+
+    @Test
+    fun `magic shuffle pickNext dynamically steps through all tracks without repeats until cycle resets`() {
+        val songs = listOf(
+            Song("1", "uri://1", "Track 1", "Artist A", "Album 1", 200_000L, genre = "Electronic"),
+            Song("2", "uri://2", "Track 2", "Artist B", "Album 2", 205_000L, genre = "Ambient"),
+            Song("3", "uri://3", "Track 3", "Artist C", "Album 3", 210_000L, genre = "Indie"),
+            Song("4", "uri://4", "Track 4", "Artist D", "Album 4", 195_000L, genre = "Synth")
+        )
+        val rng = Random(42)
+        val played = linkedSetOf(songs.first().id)
+        val recentArtists = ArrayDeque<String>()
+        val recentAlbums = ArrayDeque<String>()
+        var current: Song = songs.first()
+        MagicShuffleEngine.recordHistory(current, recentArtists, recentAlbums)
+
+        val visitedOrder = mutableListOf(current.id)
+        repeat(songs.size - 1) {
+            val next = MagicShuffleEngine.pickNext(
+                library = songs,
+                currentSong = current,
+                playedSongIds = played,
+                recentArtists = recentArtists,
+                recentAlbums = recentAlbums,
+                random = rng
+            )
+            assertTrue("Expected non-null next song", next != null)
+            assertNotEquals(current.id, next!!.id)
+            assertTrue("Expected unplayed song before cycle ends", next.id !in played)
+            played.add(next.id)
+            MagicShuffleEngine.recordHistory(next, recentArtists, recentAlbums)
+            visitedOrder.add(next.id)
+            current = next
+        }
+
+        assertEquals(songs.map { it.id }.toSet(), visitedOrder.toSet())
+        assertEquals(songs.size, visitedOrder.size)
+
+        // Once all tracks are played, fallback still picks a different random track
+        val afterCycle = MagicShuffleEngine.pickNext(
+            library = songs,
+            currentSong = current,
+            playedSongIds = played,
+            recentArtists = recentArtists,
+            recentAlbums = recentAlbums,
+            random = rng
+        )
+        assertTrue(afterCycle != null)
+        assertNotEquals(current.id, afterCycle!!.id)
+    }
+
+    @Test
+    fun `magic shuffle pickNext handles empty and single-song libraries safely`() {
+        assertEquals(
+            null,
+            MagicShuffleEngine.pickNext(emptyList(), null, emptySet())
+        )
+        val solo = Song("solo", "uri://solo", "Solo", "Artist", "Album", 180_000L)
+        assertEquals(
+            solo,
+            MagicShuffleEngine.pickNext(listOf(solo), solo, setOf(solo.id))
+        )
+    }
 }
