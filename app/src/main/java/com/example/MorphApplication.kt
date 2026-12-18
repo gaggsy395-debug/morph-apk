@@ -68,7 +68,7 @@ class MorphApplication : Application() {
             echoDao = database.echoDao(),
             songDao = database.songDao()
         )
-        aiPlaylistRepository = AiPlaylistRepository()
+        aiPlaylistRepository = AiPlaylistRepository(applicationContext)
         playbackController = MorphPlaybackController(this, settingsDataStore)
     }
 }

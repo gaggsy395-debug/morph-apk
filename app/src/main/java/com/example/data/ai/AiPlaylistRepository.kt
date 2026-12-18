@@ -1,8 +1,13 @@
 package com.example.data.ai
 
+import android.content.Context
 import android.util.Log
+import com.example.core.firebase.configureAppCheck
+import com.example.core.firebase.ensureFirebaseAppInitialized
+import com.example.core.firebase.lastFirebaseInitError
 import com.example.domain.models.Song
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.QuotaExceededException
@@ -41,7 +46,9 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "deadline exceeded",
 )
 
-class AiPlaylistRepository {
+class AiPlaylistRepository(
+    private val appContext: Context
+) {
 
     private val genreBatchSchema = Schema.obj(
         properties = mapOf(
@@ -92,8 +99,18 @@ class AiPlaylistRepository {
         )
     }
 
+    private fun requireFirebaseApp(): FirebaseApp {
+        val app = ensureFirebaseAppInitialized(appContext)
+            ?: throw IllegalStateException(
+                lastFirebaseInitError
+                    ?: "Firebase is not initialized. Please rebuild the app with google-services.json."
+            )
+        configureAppCheck(appContext, null)
+        return app
+    }
+
     private fun createGenreModel(modelName: String, level: ThinkingLevel): GenerativeModel =
-        Firebase.ai.generativeModel(
+        Firebase.ai(app = requireFirebaseApp()).generativeModel(
             modelName = modelName,
             systemInstruction = genreSystemInstruction,
             generationConfig = generationConfig {
@@ -107,7 +124,7 @@ class AiPlaylistRepository {
         )
 
     private fun createMoodModel(modelName: String, level: ThinkingLevel): GenerativeModel =
-        Firebase.ai.generativeModel(
+        Firebase.ai(app = requireFirebaseApp()).generativeModel(
             modelName = modelName,
             systemInstruction = moodSystemInstruction,
             generationConfig = generationConfig {
