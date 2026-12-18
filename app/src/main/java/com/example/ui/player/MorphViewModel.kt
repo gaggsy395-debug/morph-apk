@@ -5,20 +5,40 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.MorphApplication
+import com.example.data.settings.StoredEchoPrefs
+import com.example.domain.models.BrowsingSource
+import com.example.domain.models.EchoPeriod
+import com.example.domain.models.EchoSummary
+import com.example.domain.models.MusicCollection
 import com.example.domain.models.MusicSourceState
 import com.example.domain.models.PlaybackState
 import com.example.domain.models.RepeatMode
 import com.example.domain.models.ShuffleMode
+import com.example.domain.models.SmartCollection
 import com.example.domain.models.Song
 import com.example.domain.models.ThemeConfig
 import com.example.ui.overlays.EditableLayoutElement
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+
+sealed interface CollectionEditorState {
+    data class Create(
+        val defaultName: String = "",
+        val initialSongIds: List<String> = emptyList()
+    ) : CollectionEditorState
+
+    data class Rename(val collection: MusicCollection) : CollectionEditorState
+
+    data class AddSongs(val collection: MusicCollection) : CollectionEditorState
+}
 
 class MorphViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -26,6 +46,8 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
     private val musicRepository = app.musicRepository
     private val themeRepository = app.themeRepository
     private val settingsDataStore = app.settingsDataStore
+    private val collectionRepository = app.collectionRepository
+    private val echoRepository = app.echoRepository
     private val playbackController = app.playbackController
 
     val activeTheme: StateFlow<ThemeConfig> = themeRepository.activeTheme
@@ -38,8 +60,53 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val favoriteSongIds: StateFlow<Set<String>> = settingsDataStore.favoriteSongIds
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+    val echoPrefs: StateFlow<StoredEchoPrefs> = settingsDataStore.echoPrefs
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), StoredEchoPrefs())
+
     val queueSongs: StateFlow<List<Song>> = playbackController.queue
     val playbackState: StateFlow<PlaybackState> = playbackController.playbackState
+
+    // Collections & Browsing Context (strictly decoupled from playback queue)
+    val collections: StateFlow<List<MusicCollection>> = collectionRepository.collections
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _smartCollections = MutableStateFlow<List<SmartCollection>>(emptyList())
+    val smartCollections: StateFlow<List<SmartCollection>> = _smartCollections.asStateFlow()
+
+    private val _browsingSource = MutableStateFlow<BrowsingSource>(BrowsingSource.AllMusic)
+    val browsingSource: StateFlow<BrowsingSource> = _browsingSource.asStateFlow()
+
+    val displayedCarouselSongs: StateFlow<List<Song>> = combine(
+        browsingSource,
+        queueSongs,
+        allLibrarySongs,
+        collections,
+        smartCollections
+    ) { source, queue, allSongs, cols, smarts ->
+        when (source) {
+            is BrowsingSource.AllMusic -> {
+                // Keep live Favorites Only & normal queue order when browsing All Music and playing All Music
+                if (playbackState.value.activePlaybackCollectionId == null) {
+                    queue.ifEmpty { allSongs }
+                } else {
+                    if (playbackState.value.favoritesOnlyMode) {
+                        val favs = favoriteSongIds.value
+                        allSongs.filter { it.id in favs }
+                    } else {
+                        allSongs
+                    }
+                }
+            }
+
+            is BrowsingSource.CustomCollection -> {
+                cols.firstOrNull { it.id == source.collectionId }?.availableSongs.orEmpty()
+            }
+
+            is BrowsingSource.Smart -> {
+                smarts.firstOrNull { it.type == source.type }?.songs.orEmpty()
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _focusedIndex = MutableStateFlow(0)
     val focusedIndex: StateFlow<Int> = _focusedIndex.asStateFlow()
@@ -54,6 +121,42 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _selectedLayoutElement = MutableStateFlow(EditableLayoutElement.CAROUSEL)
     val selectedLayoutElement: StateFlow<EditableLayoutElement> = _selectedLayoutElement.asStateFlow()
+
+    private val _isCollectionsOpen = MutableStateFlow(false)
+    val isCollectionsOpen: StateFlow<Boolean> = _isCollectionsOpen.asStateFlow()
+
+    private val _editingCollectionId = MutableStateFlow<String?>(null)
+    val editingCollectionId: StateFlow<String?> = _editingCollectionId.asStateFlow()
+
+    private val _isEchoOpen = MutableStateFlow(false)
+    val isEchoOpen: StateFlow<Boolean> = _isEchoOpen.asStateFlow()
+
+    private val _echoPeriod = MutableStateFlow(EchoPeriod.LAST_7_DAYS)
+    val echoPeriod: StateFlow<EchoPeriod> = _echoPeriod.asStateFlow()
+
+    private val _echoSummary = MutableStateFlow(EchoSummary(period = EchoPeriod.LAST_7_DAYS))
+    val echoSummary: StateFlow<EchoSummary> = _echoSummary.asStateFlow()
+
+    private val _contextMenuSong = MutableStateFlow<Song?>(null)
+    val contextMenuSong: StateFlow<Song?> = _contextMenuSong.asStateFlow()
+
+    private val _addToCollectionSong = MutableStateFlow<Song?>(null)
+    val addToCollectionSong: StateFlow<Song?> = _addToCollectionSong.asStateFlow()
+
+    private val _songDetailsTarget = MutableStateFlow<Song?>(null)
+    val songDetailsTarget: StateFlow<Song?> = _songDetailsTarget.asStateFlow()
+
+    private val _collectionEditorState = MutableStateFlow<CollectionEditorState?>(null)
+    val collectionEditorState: StateFlow<CollectionEditorState?> = _collectionEditorState.asStateFlow()
+
+    private val _pickedCollectionCoverUri = MutableStateFlow<String?>(null)
+    val pickedCollectionCoverUri: StateFlow<String?> = _pickedCollectionCoverUri.asStateFlow()
+
+    private val _confirmDeleteCollection = MutableStateFlow<MusicCollection?>(null)
+    val confirmDeleteCollection: StateFlow<MusicCollection?> = _confirmDeleteCollection.asStateFlow()
+
+    private val _confirmClearEcho = MutableStateFlow(false)
+    val confirmClearEcho: StateFlow<Boolean> = _confirmClearEcho.asStateFlow()
 
     private val _importExportStatus = MutableStateFlow<String?>(null)
     val importExportStatus: StateFlow<String?> = _importExportStatus.asStateFlow()
@@ -100,14 +203,15 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val focusedSong: StateFlow<Song?> = combine(queueSongs, focusedIndex) { songs, index ->
+    val focusedSong: StateFlow<Song?> = combine(displayedCarouselSongs, focusedIndex) { songs, index ->
         songs.getOrNull(index)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     private var lastSyncedPlayingSongId: String? = null
     private var hasSyncedInitialFocus = false
     private var pendingUserSkipSync = false
-    private var cueJob: kotlinx.coroutines.Job? = null
+    private var hasRestoredBrowseSource = false
+    private var cueJob: Job? = null
 
     init {
         playbackController.connect()
@@ -115,8 +219,8 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             musicRepository.songs.collect { songs ->
                 playbackController.updateLibrary(songs)
-                val queueSize = playbackController.queue.value.size
-                if (queueSize > 0 && _focusedIndex.value >= queueSize) {
+                val size = displayedCarouselSongs.value.size
+                if (size > 0 && _focusedIndex.value >= size) {
                     _focusedIndex.value = 0
                 }
             }
@@ -125,27 +229,108 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             settingsDataStore.favoriteSongIds.collect { ids ->
                 playbackController.updateFavoriteIds(ids)
-                val queueSize = playbackController.queue.value.size
-                if (queueSize > 0 && _focusedIndex.value >= queueSize) {
-                    _focusedIndex.value = queueSize - 1
-                } else if (queueSize == 0) {
+                val size = displayedCarouselSongs.value.size
+                if (size > 0 && _focusedIndex.value >= size) {
+                    _focusedIndex.value = size - 1
+                } else if (size == 0) {
                     _focusedIndex.value = 0
                 }
             }
         }
 
-        // Auto-sync carousel on initial memory restore, explicit skips, or track auto-advance
+        // Sync collections to active browsing source & isolated playback context
         viewModelScope.launch {
-            combine(playbackState, queueSongs, activeTheme) { pState, queue, theme ->
-                Triple(pState, queue, theme)
-            }.collect { (pState, queue, theme) ->
+            collections.collect { cols ->
+                if (!hasRestoredBrowseSource) {
+                    val prefs = settingsDataStore.playbackPrefs.first()
+                    val browseId = prefs.activeBrowseCollectionId
+                    if (browseId != null) {
+                        val match = cols.firstOrNull { it.id == browseId }
+                        if (match != null) {
+                            _browsingSource.value = BrowsingSource.CustomCollection(match.id, match.name)
+                            hasRestoredBrowseSource = true
+                        }
+                    } else {
+                        hasRestoredBrowseSource = true
+                    }
+                    val activeId = prefs.activePlaybackCollectionId
+                    if (activeId != null) {
+                        cols.firstOrNull { it.id == activeId }?.let { col ->
+                            playbackController.restorePlaybackCollectionIfNeeded(
+                                collectionId = col.id,
+                                collectionName = col.name,
+                                songs = col.availableSongs
+                            )
+                        }
+                    }
+                }
+
+                // Keep browse label in sync with renames or fall back to All Music on deletion
+                val currentBrowse = _browsingSource.value
+                if (currentBrowse is BrowsingSource.CustomCollection) {
+                    val matched = cols.firstOrNull { it.id == currentBrowse.collectionId }
+                    if (matched == null) {
+                        _browsingSource.value = BrowsingSource.AllMusic
+                        _focusedIndex.value = 0
+                        settingsDataStore.saveBrowseCollectionId(null)
+                    } else if (matched.name != currentBrowse.name) {
+                        _browsingSource.value = BrowsingSource.CustomCollection(matched.id, matched.name)
+                    }
+                }
+
+                // Keep active playback collection synced cleanly
+                val playingColId = playbackState.value.activePlaybackCollectionId
+                if (playingColId != null) {
+                    val activeCol = cols.firstOrNull { it.id == playingColId }
+                    if (activeCol != null) {
+                        playbackController.syncActiveCollection(
+                            collectionId = activeCol.id,
+                            name = activeCol.name,
+                            updatedSongs = activeCol.availableSongs
+                        )
+                    }
+                }
+            }
+        }
+
+        // Refresh Echo summary live only when Echo overlay is open or smart collections are enabled
+        viewModelScope.launch {
+            combine(
+                echoRepository.hasHistoryChanges,
+                echoPrefs,
+                isEchoOpen,
+                echoPeriod
+            ) { _, prefs, echoOpen, period ->
+                Triple(prefs.showSmartCollections, echoOpen, period)
+            }.collect { (smartEnabled, echoOpen, period) ->
+                if (echoOpen) {
+                    _echoSummary.value = echoRepository.loadSummary(period)
+                }
+                if (smartEnabled) {
+                    _smartCollections.value = echoRepository.computeSmartCollections()
+                } else if (_smartCollections.value.isNotEmpty()) {
+                    _smartCollections.value = emptyList()
+                    if (_browsingSource.value is BrowsingSource.Smart) {
+                        _browsingSource.value = BrowsingSource.AllMusic
+                        _focusedIndex.value = 0
+                    }
+                }
+            }
+        }
+
+        // Auto-sync carousel only when browsing context matches active playback context
+        viewModelScope.launch {
+            combine(playbackState, displayedCarouselSongs, activeTheme) { pState, displayed, theme ->
+                Triple(pState, displayed, theme)
+            }.collect { (pState, displayed, theme) ->
                 val playingId = pState.currentSong?.id
                 if (playingId != null) {
+                    val sameContext = isBrowseSameAsPlayback(pState.activePlaybackCollectionId)
                     val trackChanged = playingId != lastSyncedPlayingSongId
                     val shouldInitialSync = !hasSyncedInitialFocus
                     if (shouldInitialSync || trackChanged) {
-                        val idx = queue.indexOfFirst { it.id == playingId }
-                        if (idx >= 0) {
+                        val idx = displayed.indexOfFirst { it.id == playingId }
+                        if (idx >= 0 && sameContext) {
                             lastSyncedPlayingSongId = playingId
                             if ((shouldInitialSync || pendingUserSkipSync || theme.behavior.autoSyncCarouselOnTrackChange) && !_isCarouselDragging.value) {
                                 _focusedIndex.value = idx
@@ -153,6 +338,9 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
                             if (shouldInitialSync) {
                                 hasSyncedInitialFocus = true
                             }
+                            pendingUserSkipSync = false
+                        } else if (trackChanged) {
+                            lastSyncedPlayingSongId = playingId
                             pendingUserSkipSync = false
                         }
                     }
@@ -163,6 +351,14 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
         // Reconcile persisted music folder on app launch
         viewModelScope.launch {
             musicRepository.reconcileOnLaunch()
+        }
+    }
+
+    private fun isBrowseSameAsPlayback(activePlaybackCollectionId: String?): Boolean {
+        return when (val browse = _browsingSource.value) {
+            is BrowsingSource.AllMusic -> activePlaybackCollectionId == null
+            is BrowsingSource.CustomCollection -> activePlaybackCollectionId == browse.collectionId
+            is BrowsingSource.Smart -> activePlaybackCollectionId == browse.type.id
         }
     }
 
@@ -185,23 +381,58 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onFocusedIndexChanged(index: Int) {
-        val songs = queueSongs.value
+        val songs = displayedCarouselSongs.value
         if (songs.isEmpty()) return
         val clamped = index.coerceIn(0, songs.lastIndex)
         _focusedIndex.value = clamped
-        if (activeTheme.value.behavior.playOnSwipe) {
+        if (activeTheme.value.behavior.playOnSwipe && isBrowseSameAsPlayback(playbackState.value.activePlaybackCollectionId)) {
             playbackController.playSongAt(clamped)
         }
     }
 
     fun onFocusedCardTapped(index: Int) {
-        val songs = queueSongs.value
+        val songs = displayedCarouselSongs.value
         val tappedSong = songs.getOrNull(index) ?: return
         val playing = playbackState.value
-        if (playing.currentSong?.id == tappedSong.id) {
+        val browse = _browsingSource.value
+        val sameContext = isBrowseSameAsPlayback(playing.activePlaybackCollectionId)
+
+        if (sameContext && playing.currentSong?.id == tappedSong.id) {
             playbackController.togglePlayPause()
-        } else {
-            playbackController.playSongAt(index)
+            return
+        }
+
+        when (browse) {
+            is BrowsingSource.AllMusic -> {
+                if (!sameContext) {
+                    playbackController.playFromCollection(
+                        collectionId = null,
+                        collectionName = null,
+                        songs = songs,
+                        startIndex = index
+                    )
+                } else {
+                    playbackController.playSongAt(index)
+                }
+            }
+
+            is BrowsingSource.CustomCollection -> {
+                playbackController.playFromCollection(
+                    collectionId = browse.collectionId,
+                    collectionName = browse.name,
+                    songs = songs,
+                    startIndex = index
+                )
+            }
+
+            is BrowsingSource.Smart -> {
+                playbackController.playFromCollection(
+                    collectionId = browse.type.id,
+                    collectionName = browse.type.displayName,
+                    songs = songs,
+                    startIndex = index
+                )
+            }
         }
     }
 
@@ -210,8 +441,24 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onPlaybackBarTapped() {
-        val playingId = playbackState.value.currentSong?.id ?: return
-        val idx = queueSongs.value.indexOfFirst { it.id == playingId }
+        val playing = playbackState.value
+        val playingId = playing.currentSong?.id ?: return
+        val activeColId = playing.activePlaybackCollectionId
+        if (!isBrowseSameAsPlayback(activeColId)) {
+            if (activeColId == null) {
+                _browsingSource.value = BrowsingSource.AllMusic
+            } else {
+                val matchCol = collections.value.firstOrNull { it.id == activeColId }
+                val matchSmart = smartCollections.value.firstOrNull { it.type.id == activeColId }
+                _browsingSource.value = when {
+                    matchCol != null -> BrowsingSource.CustomCollection(matchCol.id, matchCol.name)
+                    matchSmart != null -> BrowsingSource.Smart(matchSmart.type)
+                    else -> BrowsingSource.AllMusic
+                }
+            }
+        }
+        val list = if (activeColId == null) queueSongs.value else displayedCarouselSongs.value
+        val idx = list.indexOfFirst { it.id == playingId }
         if (idx >= 0) {
             _focusedIndex.value = idx
         }
@@ -220,17 +467,21 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
     fun togglePlayPause() = playbackController.togglePlayPause()
 
     fun skipNext() {
-        pendingUserSkipSync = true
+        pendingUserSkipSync = isBrowseSameAsPlayback(playbackState.value.activePlaybackCollectionId)
         playbackController.skipNext()
-        val idx = playbackState.value.currentQueueIndex
-        if (idx >= 0) _focusedIndex.value = idx
+        if (pendingUserSkipSync) {
+            val idx = playbackState.value.currentQueueIndex
+            if (idx >= 0) _focusedIndex.value = idx
+        }
     }
 
     fun skipPrevious() {
-        pendingUserSkipSync = true
+        pendingUserSkipSync = isBrowseSameAsPlayback(playbackState.value.activePlaybackCollectionId)
         playbackController.skipPrevious()
-        val idx = playbackState.value.currentQueueIndex
-        if (idx >= 0) _focusedIndex.value = idx
+        if (pendingUserSkipSync) {
+            val idx = playbackState.value.currentQueueIndex
+            if (idx >= 0) _focusedIndex.value = idx
+        }
     }
 
     fun seekTo(positionMs: Long) = playbackController.seekTo(positionMs)
@@ -244,7 +495,9 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
             includeMagicShuffle = includeMagic,
             fallbackAnchorSongId = prevFocusedId
         )
-        syncCarouselToPlayingOrAnchor(prevFocusedId)
+        if (isBrowseSameAsPlayback(playbackState.value.activePlaybackCollectionId)) {
+            syncCarouselToPlayingOrAnchor(prevFocusedId)
+        }
         showPlaybackCue(playbackState.value.shuffleMode.label)
     }
 
@@ -254,7 +507,9 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
             mode = mode,
             fallbackAnchorSongId = prevFocusedId
         )
-        syncCarouselToPlayingOrAnchor(prevFocusedId)
+        if (isBrowseSameAsPlayback(playbackState.value.activePlaybackCollectionId)) {
+            syncCarouselToPlayingOrAnchor(prevFocusedId)
+        }
         showPlaybackCue(mode.label)
     }
 
@@ -279,7 +534,7 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
         cueJob?.cancel()
         _playbackModeCue.value = label
         cueJob = viewModelScope.launch {
-            kotlinx.coroutines.delay(1800L)
+            delay(1800L)
             _playbackModeCue.value = null
         }
     }
@@ -297,6 +552,10 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setFavoritesOnlyMode(enabled: Boolean) {
         val prevFocusedId = focusedSong.value?.id
+        if (enabled) {
+            _browsingSource.value = BrowsingSource.AllMusic
+            viewModelScope.launch { settingsDataStore.saveBrowseCollectionId(null) }
+        }
         playbackController.setFavoritesOnlyMode(
             enabled = enabled,
             fallbackAnchorSongId = prevFocusedId
@@ -319,9 +578,382 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
         showPlaybackCue(cue)
     }
 
+    // ---- Collections Actions ----
+
+    fun openCollections() {
+        _isSettingsOpen.value = false
+        _isSearchOpen.value = false
+        _isEchoOpen.value = false
+        _isLayoutEditorOpen.value = false
+        _editingCollectionId.value = null
+        _isCollectionsOpen.value = true
+        if (!echoPrefs.value.collectionsHintDismissed) {
+            viewModelScope.launch { settingsDataStore.dismissCollectionsHint() }
+        }
+    }
+
+    fun closeCollections() {
+        _isCollectionsOpen.value = false
+        _editingCollectionId.value = null
+    }
+
+    fun setEditingCollectionId(id: String?) {
+        _editingCollectionId.value = id
+    }
+
+    fun selectBrowseSource(source: BrowsingSource) {
+        _browsingSource.value = source
+        _focusedIndex.value = 0
+        viewModelScope.launch {
+            val id = (source as? BrowsingSource.CustomCollection)?.collectionId
+            settingsDataStore.saveBrowseCollectionId(id)
+        }
+        // Only updates carousel browsing — never interrupts current playback!
+        val playingColId = playbackState.value.activePlaybackCollectionId
+        if (!isBrowseSameAsPlayback(playingColId) && playbackState.value.isPlaying) {
+            showPlaybackCue("Browsing ${source.label}")
+        }
+    }
+
+    fun playAllMusic() {
+        val all = allLibrarySongs.value
+        if (all.isEmpty()) return
+        _browsingSource.value = BrowsingSource.AllMusic
+        _focusedIndex.value = 0
+        viewModelScope.launch { settingsDataStore.saveBrowseCollectionId(null) }
+        playbackController.playFromCollection(
+            collectionId = null,
+            collectionName = null,
+            songs = all,
+            startIndex = 0
+        )
+        showPlaybackCue("Playing All music")
+    }
+
+    fun playCollection(collection: MusicCollection, shuffle: Boolean) {
+        if (collection.availableSongs.isEmpty()) {
+            showPlaybackCue("This collection is empty.")
+            return
+        }
+        _browsingSource.value = BrowsingSource.CustomCollection(collection.id, collection.name)
+        viewModelScope.launch { settingsDataStore.saveBrowseCollectionId(collection.id) }
+        val startIdx = if (shuffle) (0 until collection.availableSongs.size).random() else 0
+        _focusedIndex.value = startIdx
+        playbackController.playFromCollection(
+            collectionId = collection.id,
+            collectionName = collection.name,
+            songs = collection.availableSongs,
+            startIndex = startIdx,
+            shuffleOverride = if (shuffle) ShuffleMode.SHUFFLE else ShuffleMode.OFF
+        )
+        closeCollections()
+        showPlaybackCue(if (shuffle) "Shuffling ${collection.name}" else "Playing ${collection.name}")
+    }
+
+    fun playCollectionTrack(collection: MusicCollection, index: Int) {
+        if (index !in collection.availableSongs.indices) return
+        _browsingSource.value = BrowsingSource.CustomCollection(collection.id, collection.name)
+        viewModelScope.launch { settingsDataStore.saveBrowseCollectionId(collection.id) }
+        _focusedIndex.value = index
+        playbackController.playFromCollection(
+            collectionId = collection.id,
+            collectionName = collection.name,
+            songs = collection.availableSongs,
+            startIndex = index
+        )
+        closeCollections()
+    }
+
+    fun playSmartCollection(smart: SmartCollection, shuffle: Boolean) {
+        if (smart.songs.isEmpty()) return
+        _browsingSource.value = BrowsingSource.Smart(smart.type)
+        val startIdx = if (shuffle) (0 until smart.songs.size).random() else 0
+        _focusedIndex.value = startIdx
+        playbackController.playFromCollection(
+            collectionId = smart.type.id,
+            collectionName = smart.type.displayName,
+            songs = smart.songs,
+            startIndex = startIdx,
+            shuffleOverride = if (shuffle) ShuffleMode.SHUFFLE else ShuffleMode.OFF
+        )
+        closeCollections()
+        showPlaybackCue("Playing ${smart.type.displayName}")
+    }
+
+    fun openCreateCollectionDialog(defaultName: String = "", initialSongIds: List<String> = emptyList()) {
+        _pickedCollectionCoverUri.value = null
+        _collectionEditorState.value = CollectionEditorState.Create(
+            defaultName = defaultName,
+            initialSongIds = initialSongIds
+        )
+    }
+
+    fun openRenameCollectionDialog(collection: MusicCollection) {
+        _pickedCollectionCoverUri.value = null
+        _collectionEditorState.value = CollectionEditorState.Rename(collection)
+    }
+
+    fun openAddSongsDialog(collection: MusicCollection) {
+        _pickedCollectionCoverUri.value = null
+        _collectionEditorState.value = CollectionEditorState.AddSongs(collection)
+    }
+
+    fun openAddSongsForCurrentEmptyBrowseCollection() {
+        val current = _browsingSource.value as? BrowsingSource.CustomCollection ?: return
+        val col = collections.value.firstOrNull { it.id == current.collectionId } ?: return
+        openAddSongsDialog(col)
+    }
+
+    fun dismissCollectionEditor() {
+        _collectionEditorState.value = null
+        _pickedCollectionCoverUri.value = null
+    }
+
+    fun onCollectionCoverPicked(uriString: String) {
+        _pickedCollectionCoverUri.value = uriString
+    }
+
+    fun confirmCollectionEditor(name: String, coverUri: String?, selectedSongIds: List<String>) {
+        val state = _collectionEditorState.value ?: return
+        dismissCollectionEditor()
+        viewModelScope.launch {
+            when (state) {
+                is CollectionEditorState.Create -> {
+                    val result = collectionRepository.createCollection(
+                        name = name,
+                        coverReference = coverUri,
+                        initialTrackIds = selectedSongIds
+                    )
+                    result.onSuccess {
+                        showPlaybackCue("Created \"$name\"")
+                    }.onFailure {
+                        showPlaybackCue(it.message ?: "Could not create collection.")
+                    }
+                }
+
+                is CollectionEditorState.Rename -> {
+                    collectionRepository.renameCollection(
+                        collectionId = state.collection.id,
+                        newName = name,
+                        coverReference = coverUri,
+                        updateCover = coverUri != state.collection.coverReference
+                    ).onSuccess {
+                        showPlaybackCue("Renamed to \"$name\"")
+                    }
+                }
+
+                is CollectionEditorState.AddSongs -> {
+                    val currentIds = state.collection.orderedTrackIds.toSet()
+                    val toAdd = selectedSongIds.filterNot { it in currentIds }
+                    val toRemove = currentIds.filterNot { it in selectedSongIds }
+                    if (toAdd.isNotEmpty()) {
+                        collectionRepository.addTracksToCollection(state.collection.id, toAdd)
+                    }
+                    toRemove.forEach { trackId ->
+                        collectionRepository.removeTrackFromCollection(state.collection.id, trackId)
+                    }
+                    if (name != state.collection.name || coverUri != state.collection.coverReference) {
+                        collectionRepository.renameCollection(
+                            collectionId = state.collection.id,
+                            newName = name,
+                            coverReference = coverUri,
+                            updateCover = coverUri != state.collection.coverReference
+                        )
+                    }
+                    showPlaybackCue("Updated ${state.collection.name}")
+                }
+            }
+        }
+    }
+
+    fun requestDeleteCollection(collection: MusicCollection) {
+        _confirmDeleteCollection.value = collection
+    }
+
+    fun dismissDeleteCollection() {
+        _confirmDeleteCollection.value = null
+    }
+
+    fun confirmDeleteCollection() {
+        val target = _confirmDeleteCollection.value ?: return
+        _confirmDeleteCollection.value = null
+        if (_editingCollectionId.value == target.id) {
+            _editingCollectionId.value = null
+        }
+        playbackController.onActiveCollectionDeleted(target.id)
+        viewModelScope.launch {
+            collectionRepository.deleteCollection(target.id)
+            showPlaybackCue("Deleted \"${target.name}\"")
+        }
+    }
+
+    fun removeSongFromCollection(collectionId: String, trackId: String) {
+        viewModelScope.launch {
+            collectionRepository.removeTrackFromCollection(collectionId, trackId)
+            showPlaybackCue("Removed from collection")
+        }
+    }
+
+    fun reorderCollectionTracks(collectionId: String, orderedTrackIds: List<String>) {
+        viewModelScope.launch {
+            collectionRepository.reorderTracks(collectionId, orderedTrackIds)
+        }
+    }
+
+    fun toggleTrackMembership(songId: String, collectionId: String, shouldBeMember: Boolean) {
+        viewModelScope.launch {
+            collectionRepository.setTrackMembership(songId, collectionId, shouldBeMember)
+            val colName = collections.value.firstOrNull { it.id == collectionId }?.name ?: "collection"
+            showPlaybackCue(if (shouldBeMember) "Added to $colName" else "Removed from $colName")
+        }
+    }
+
+    // ---- Contextual Song Menu ----
+
+    fun openSongContextMenu(song: Song) {
+        _contextMenuSong.value = song
+    }
+
+    fun closeSongContextMenu() {
+        _contextMenuSong.value = null
+    }
+
+    fun openAddToCollectionForSong(song: Song) {
+        _addToCollectionSong.value = song
+    }
+
+    fun closeAddToCollection() {
+        _addToCollectionSong.value = null
+    }
+
+    fun openSongDetails(song: Song) {
+        _songDetailsTarget.value = song
+    }
+
+    fun closeSongDetails() {
+        _songDetailsTarget.value = null
+    }
+
+    fun playNextSong(song: Song) {
+        playbackController.playNext(song)
+        showPlaybackCue("Playing next: ${song.title}")
+    }
+
+    fun playSongNowFromMenu(song: Song) {
+        selectSongFromSearch(song)
+    }
+
+    val currentBrowseCollectionName: String?
+        get() = (_browsingSource.value as? BrowsingSource.CustomCollection)?.name
+
+    fun removeFromCurrentBrowseCollection(song: Song) {
+        val current = _browsingSource.value as? BrowsingSource.CustomCollection ?: return
+        removeSongFromCollection(current.collectionId, song.id)
+    }
+
+    // ---- Echo Actions ----
+
+    fun openEcho() {
+        _isSettingsOpen.value = false
+        _isSearchOpen.value = false
+        _isCollectionsOpen.value = false
+        _isLayoutEditorOpen.value = false
+        _isEchoOpen.value = true
+        viewModelScope.launch {
+            if (!echoPrefs.value.echoHintDismissed) {
+                settingsDataStore.dismissEchoHint()
+            }
+            _echoSummary.value = echoRepository.loadSummary(_echoPeriod.value)
+        }
+    }
+
+    fun closeEcho() {
+        _isEchoOpen.value = false
+    }
+
+    fun selectEchoPeriod(period: EchoPeriod) {
+        _echoPeriod.value = period
+        viewModelScope.launch {
+            _echoSummary.value = echoRepository.loadSummary(period)
+        }
+    }
+
+    fun onEchoSongTapped(trackId: String, isAvailable: Boolean) {
+        if (!isAvailable) {
+            showPlaybackCue("This song is no longer in your library.")
+            return
+        }
+        val song = allLibrarySongs.value.firstOrNull { it.id == trackId }
+        if (song == null) {
+            showPlaybackCue("This song is no longer in your library.")
+            return
+        }
+        _isEchoOpen.value = false
+        val all = allLibrarySongs.value
+        val idx = all.indexOfFirst { it.id == trackId }.coerceAtLeast(0)
+        _browsingSource.value = BrowsingSource.AllMusic
+        _focusedIndex.value = idx
+        playbackController.playFromCollection(
+            collectionId = null,
+            collectionName = null,
+            songs = all,
+            startIndex = idx
+        )
+    }
+
+    fun saveTracksAsCollection(defaultName: String, trackIds: List<String>) {
+        openCreateCollectionDialog(defaultName = defaultName, initialSongIds = trackIds)
+    }
+
+    fun setEchoTrackingEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsDataStore.setEchoTrackingEnabled(enabled)
+            showPlaybackCue(if (enabled) "Echo tracking on" else "Echo tracking paused")
+        }
+    }
+
+    fun setShowSmartCollections(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsDataStore.setShowSmartCollections(enabled)
+            showPlaybackCue(if (enabled) "Smart collections enabled" else "Smart collections hidden")
+        }
+    }
+
+    fun dismissEchoHint() {
+        viewModelScope.launch { settingsDataStore.dismissEchoHint() }
+    }
+
+    fun dismissCollectionsHint() {
+        viewModelScope.launch { settingsDataStore.dismissCollectionsHint() }
+    }
+
+    fun requestClearEchoHistory() {
+        _confirmClearEcho.value = true
+    }
+
+    fun dismissClearEchoHistory() {
+        _confirmClearEcho.value = false
+    }
+
+    fun confirmClearEchoHistory() {
+        _confirmClearEcho.value = false
+        viewModelScope.launch {
+            echoRepository.clearListeningHistory()
+            _echoSummary.value = echoRepository.loadSummary(_echoPeriod.value)
+            _smartCollections.value = emptyList()
+            showPlaybackCue("Listening history cleared")
+        }
+    }
+
+    suspend fun exportEchoDataJson(): String = echoRepository.exportListeningDataJson()
+
+    // ---- Search / Settings / Theme ----
+
     fun openSearch() {
         _isSettingsOpen.value = false
         _isLayoutEditorOpen.value = false
+        _isCollectionsOpen.value = false
+        _isEchoOpen.value = false
         _searchFavoritesOnly.value = playbackState.value.favoritesOnlyMode
         _isSearchOpen.value = true
     }
@@ -340,17 +972,33 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectSongFromSearch(song: Song) {
+        val all = allLibrarySongs.value
+        val activeColId = playbackState.value.activePlaybackCollectionId
         var songs = queueSongs.value
         var idx = songs.indexOfFirst { it.id == song.id }
-        if (idx < 0 && playbackState.value.favoritesOnlyMode) {
-            playbackController.setFavoritesOnlyMode(enabled = false, fallbackAnchorSongId = song.id)
-            viewModelScope.launch {
-                settingsDataStore.setFavoritesOnlyMode(false)
+
+        if (idx < 0 || activeColId != null) {
+            if (playbackState.value.favoritesOnlyMode) {
+                playbackController.setFavoritesOnlyMode(enabled = false, fallbackAnchorSongId = song.id)
+                viewModelScope.launch { settingsDataStore.setFavoritesOnlyMode(false) }
             }
-            songs = queueSongs.value
-            idx = songs.indexOfFirst { it.id == song.id }
+            val fullIdx = all.indexOfFirst { it.id == song.id }
+            if (fullIdx >= 0) {
+                _browsingSource.value = BrowsingSource.AllMusic
+                _focusedIndex.value = fullIdx
+                playbackController.playFromCollection(
+                    collectionId = null,
+                    collectionName = null,
+                    songs = all,
+                    startIndex = fullIdx
+                )
+            }
+            closeSearch()
+            return
         }
+
         if (idx >= 0) {
+            _browsingSource.value = BrowsingSource.AllMusic
             _focusedIndex.value = idx
             val playing = playbackState.value
             if (playing.currentSong?.id == song.id) {
@@ -367,6 +1015,8 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
     fun openSettings() {
         _isSearchOpen.value = false
         _isLayoutEditorOpen.value = false
+        _isCollectionsOpen.value = false
+        _isEchoOpen.value = false
         _isSettingsOpen.value = true
     }
 
@@ -378,6 +1028,8 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
     fun enterLayoutEditor() {
         _isSearchOpen.value = false
         _isSettingsOpen.value = false
+        _isCollectionsOpen.value = false
+        _isEchoOpen.value = false
         _isLayoutEditorOpen.value = true
     }
 

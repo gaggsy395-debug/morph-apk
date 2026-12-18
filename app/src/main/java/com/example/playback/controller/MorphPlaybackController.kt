@@ -3,6 +3,7 @@ package com.example.playback.controller
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.os.Bundle
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
@@ -18,6 +19,7 @@ import com.example.domain.models.ShuffleMode
 import com.example.domain.models.Song
 import com.example.playback.queue.MagicShuffleEngine
 import com.example.playback.service.MorphPlaybackService
+import com.example.playback.tracking.EchoListeningTracker
 import com.example.playback.visualizer.AudioSpectrumBus
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
@@ -46,6 +48,14 @@ class MorphPlaybackController(
     private var baseLibrary: List<Song> = emptyList()
     private var favoriteIds: Set<String> = emptySet()
     private var favoritesOnlyMode: Boolean = false
+
+    // Strictly isolated playback collection context (independent from UI carousel browsing)
+    private var activePlaybackCollectionId: String? = null
+    private var activePlaybackCollectionName: String? = null
+    private var isolatedCollectionSongs: List<Song>? = null
+    private var deletedActiveCollectionPreserved = false
+    private var pendingMagicNextQueue = ArrayDeque<Song>()
+
     private val _queue = MutableStateFlow<List<Song>>(emptyList())
     val queue: StateFlow<List<Song>> = _queue.asStateFlow()
 
@@ -148,8 +158,13 @@ class MorphPlaybackController(
             it.copy(
                 shuffleMode = prefs.shuffleMode,
                 repeatMode = prefs.repeatMode,
-                favoritesOnlyMode = prefs.favoritesOnlyMode
+                favoritesOnlyMode = prefs.favoritesOnlyMode,
+                activePlaybackCollectionId = activePlaybackCollectionId ?: prefs.activePlaybackCollectionId,
+                activePlaybackCollectionName = activePlaybackCollectionName
             )
+        }
+        if (activePlaybackCollectionId == null && prefs.activePlaybackCollectionId != null) {
+            activePlaybackCollectionId = prefs.activePlaybackCollectionId
         }
         mediaController?.repeatMode = mapToMedia3Repeat(prefs.repeatMode)
         return prefs
@@ -220,7 +235,7 @@ class MorphPlaybackController(
             } else {
                 val currentSongId = _playbackState.value.currentSong?.id ?: livePlayingId
                 val resumePos = when {
-                    livePlayingId != null && controller != null -> controller.currentPosition.coerceAtLeast(0L)
+                    livePlayingId != null -> controller.currentPosition.coerceAtLeast(0L)
                     pendingRestoreSongId != null && pendingRestoreSongId == currentSongId -> pendingRestorePositionMs
                     else -> _playbackState.value.positionMs
                 }
@@ -258,7 +273,7 @@ class MorphPlaybackController(
 
         val currentSongId = _playbackState.value.currentSong?.id
         val stillInPool = currentSongId != null && currentSongId in ids
-        val currentPos = if (stillInPool) mediaController?.currentPosition ?: _playbackState.value.positionMs else 0L
+        val currentPos = if (stillInPool) currentEffectivePositionMs(currentSongId) else 0L
         val wasPlaying = stillInPool && mediaController?.isPlaying == true
         rebuildQueue(
             library = pool,
@@ -271,11 +286,26 @@ class MorphPlaybackController(
 
     fun setFavoritesOnlyMode(enabled: Boolean, fallbackAnchorSongId: String? = null) {
         favoritesOnlyMode = enabled
-        _playbackState.update { it.copy(favoritesOnlyMode = enabled) }
+        if (enabled) {
+            activePlaybackCollectionId = null
+            activePlaybackCollectionName = null
+            isolatedCollectionSongs = null
+            deletedActiveCollectionPreserved = false
+            scope.launch(Dispatchers.IO) {
+                settingsDataStore.savePlaybackCollectionId(null)
+            }
+        }
+        _playbackState.update {
+            it.copy(
+                favoritesOnlyMode = enabled,
+                activePlaybackCollectionId = activePlaybackCollectionId,
+                activePlaybackCollectionName = activePlaybackCollectionName
+            )
+        }
         val pool = activeLibraryPool()
         val currentSongId = _playbackState.value.currentSong?.id ?: fallbackAnchorSongId
         val keepPlayingPosition = currentSongId != null && pool.any { it.id == currentSongId }
-        val currentPos = if (keepPlayingPosition) mediaController?.currentPosition ?: _playbackState.value.positionMs else 0L
+        val currentPos = if (keepPlayingPosition) currentEffectivePositionMs(currentSongId) else 0L
         val wasPlaying = mediaController?.isPlaying == true && pool.isNotEmpty()
         rebuildQueue(
             library = pool,
@@ -287,6 +317,10 @@ class MorphPlaybackController(
     }
 
     private fun activeLibraryPool(): List<Song> {
+        val isolated = isolatedCollectionSongs
+        if (isolated != null) {
+            return isolated
+        }
         return if (favoritesOnlyMode) {
             baseLibrary.filter { it.id in favoriteIds }
         } else {
@@ -294,12 +328,234 @@ class MorphPlaybackController(
         }
     }
 
+    /**
+     * Explicitly starts isolated playback from a user collection or smart collection.
+     * Only songs in [songs] can enter the playback queue — never falls back to full library.
+     */
+    fun playFromCollection(
+        collectionId: String?,
+        collectionName: String?,
+        songs: List<Song>,
+        startIndex: Int = 0,
+        shuffleOverride: ShuffleMode? = null,
+        persistCollectionId: Boolean = true
+    ) {
+        if (songs.isEmpty()) return
+        val clampedStart = startIndex.coerceIn(0, songs.lastIndex)
+        val anchorSong = songs[clampedStart]
+
+        activePlaybackCollectionId = collectionId
+        activePlaybackCollectionName = collectionName
+        isolatedCollectionSongs = if (collectionId == null) null else songs
+        deletedActiveCollectionPreserved = false
+        favoritesOnlyMode = false
+        pendingMagicNextQueue.clear()
+
+        val effectiveShuffle = shuffleOverride ?: _playbackState.value.shuffleMode
+        _playbackState.update {
+            it.copy(
+                shuffleMode = effectiveShuffle,
+                favoritesOnlyMode = false,
+                activePlaybackCollectionId = collectionId,
+                activePlaybackCollectionName = collectionName
+            )
+        }
+        if (persistCollectionId) {
+            scope.launch(Dispatchers.IO) {
+                settingsDataStore.setFavoritesOnlyMode(false)
+                settingsDataStore.savePlaybackCollectionId(collectionId)
+            }
+        }
+        hasRestoredPlaybackMemory = true
+        rebuildQueue(
+            library = songs,
+            shuffleMode = effectiveShuffle,
+            anchorSongId = anchorSong.id,
+            startPositionMs = 0L,
+            autoPlay = true,
+            forceRestartTrack = true
+        )
+        persistCurrentState()
+    }
+
+    /**
+     * Called when the currently active collection is renamed, reordered, or has tracks added/removed.
+     * If the currently playing song was removed, lets it finish cleanly before continuing through
+     * the remaining valid collection tracks.
+     */
+    fun syncActiveCollection(collectionId: String, name: String, updatedSongs: List<Song>) {
+        if (activePlaybackCollectionId != collectionId || deletedActiveCollectionPreserved) return
+        activePlaybackCollectionName = name
+        _playbackState.update { it.copy(activePlaybackCollectionName = name) }
+
+        val prevPlayingId = _playbackState.value.currentSong?.id
+        val controller = mediaController
+        val isPlayingNow = controller?.isPlaying == true
+        isolatedCollectionSongs = updatedSongs
+
+        if (updatedSongs.isEmpty()) {
+            // Let currently playing song finish if actively playing; otherwise clear queue.
+            if (!isPlayingNow) {
+                rebuildQueue(
+                    library = emptyList(),
+                    shuffleMode = _playbackState.value.shuffleMode,
+                    anchorSongId = null,
+                    startPositionMs = 0L,
+                    autoPlay = false
+                )
+            }
+            return
+        }
+
+        val currentStillInCollection = prevPlayingId != null && updatedSongs.any { it.id == prevPlayingId }
+        if (currentStillInCollection) {
+            val pos = currentEffectivePositionMs(prevPlayingId)
+            rebuildQueue(
+                library = updatedSongs,
+                shuffleMode = _playbackState.value.shuffleMode,
+                anchorSongId = prevPlayingId,
+                startPositionMs = pos,
+                autoPlay = isPlayingNow
+            )
+        } else if (isPlayingNow && controller != null) {
+            // Keep current song playing smoothly; replace only upcoming items with remaining collection tracks.
+            val currentIdx = controller.currentMediaItemIndex
+            isApplyingQueueToPlayer = true
+            try {
+                if (currentIdx + 1 < controller.mediaItemCount) {
+                    controller.removeMediaItems(currentIdx + 1, controller.mediaItemCount)
+                }
+                if (currentIdx > 0) {
+                    controller.removeMediaItems(0, currentIdx)
+                }
+                val upcomingItems = if (_playbackState.value.shuffleMode == ShuffleMode.MAGIC_SHUFFLE) {
+                    listOfNotNull(pickNextMagicSong(updatedSongs, null)).map { songToMediaItem(it) }
+                } else {
+                    updatedSongs.map { songToMediaItem(it) }
+                }
+                if (upcomingItems.isNotEmpty()) {
+                    controller.addMediaItems(upcomingItems)
+                }
+            } finally {
+                isApplyingQueueToPlayer = false
+            }
+            _queue.value = updatedSongs
+        } else {
+            rebuildQueue(
+                library = updatedSongs,
+                shuffleMode = _playbackState.value.shuffleMode,
+                anchorSongId = updatedSongs.first().id,
+                startPositionMs = 0L,
+                autoPlay = false
+            )
+        }
+    }
+
+    /**
+     * If the active collection is deleted, keep the current valid playback queue alive temporarily
+     * instead of abruptly stopping music or pulling in unrelated songs.
+     */
+    fun onActiveCollectionDeleted(collectionId: String) {
+        if (activePlaybackCollectionId != collectionId) return
+        deletedActiveCollectionPreserved = true
+        activePlaybackCollectionId = null
+        activePlaybackCollectionName = null
+        _playbackState.update {
+            it.copy(
+                activePlaybackCollectionId = null,
+                activePlaybackCollectionName = null
+            )
+        }
+        scope.launch(Dispatchers.IO) {
+            settingsDataStore.savePlaybackCollectionId(null)
+        }
+    }
+
+    /**
+     * Inserts [song] to play immediately after the current track without destroying the active queue.
+     */
+    fun playNext(song: Song) {
+        val controller = mediaController ?: return
+        if (controller.mediaItemCount == 0 || _queue.value.isEmpty()) {
+            playFromCollection(
+                collectionId = activePlaybackCollectionId,
+                collectionName = activePlaybackCollectionName,
+                songs = listOf(song),
+                startIndex = 0,
+                persistCollectionId = false
+            )
+            return
+        }
+
+        if (_playbackState.value.shuffleMode == ShuffleMode.MAGIC_SHUFFLE) {
+            pendingMagicNextQueue.addFirst(song)
+            isApplyingQueueToPlayer = true
+            try {
+                val insertAt = (controller.currentMediaItemIndex + 1).coerceAtMost(controller.mediaItemCount)
+                if (insertAt < controller.mediaItemCount) {
+                    controller.removeMediaItems(insertAt, controller.mediaItemCount)
+                }
+                controller.addMediaItem(insertAt, songToMediaItem(song))
+            } finally {
+                isApplyingQueueToPlayer = false
+            }
+            magicUpcomingSong = song
+            return
+        }
+
+        val currentIdx = controller.currentMediaItemIndex
+        val insertIdx = (currentIdx + 1).coerceAtMost(controller.mediaItemCount)
+        isApplyingQueueToPlayer = true
+        try {
+            controller.addMediaItem(insertIdx, songToMediaItem(song))
+        } finally {
+            isApplyingQueueToPlayer = false
+        }
+        val mutable = _queue.value.toMutableList()
+        val listInsertIdx = insertIdx.coerceIn(0, mutable.size)
+        mutable.add(listInsertIdx, song)
+        _queue.value = mutable
+        syncStateFromPlayer()
+    }
+
+    /**
+     * Restores playback context for a persisted collection after app restart once collections load.
+     */
+    fun restorePlaybackCollectionIfNeeded(
+        collectionId: String,
+        collectionName: String,
+        songs: List<Song>
+    ) {
+        if (activePlaybackCollectionId != collectionId) return
+        if (isolatedCollectionSongs != null) return
+        activePlaybackCollectionName = collectionName
+        isolatedCollectionSongs = songs
+        _playbackState.update { it.copy(activePlaybackCollectionName = collectionName) }
+        val prefs = cachedInitialPrefs
+        val anchorId = _playbackState.value.currentSong?.id ?: prefs?.lastPlayedSongId
+        val resumePos = if (_playbackState.value.currentSong != null) {
+            currentEffectivePositionMs(anchorId)
+        } else {
+            prefs?.lastPositionMs ?: 0L
+        }
+        val isPlayingNow = mediaController?.isPlaying == true
+        rebuildQueue(
+            library = songs,
+            shuffleMode = _playbackState.value.shuffleMode,
+            anchorSongId = anchorId,
+            startPositionMs = resumePos,
+            autoPlay = isPlayingNow
+        )
+        hasRestoredPlaybackMemory = songs.isNotEmpty()
+    }
+
     private fun rebuildQueue(
         library: List<Song>,
         shuffleMode: ShuffleMode,
         anchorSongId: String?,
         startPositionMs: Long,
-        autoPlay: Boolean
+        autoPlay: Boolean,
+        forceRestartTrack: Boolean = false
     ) {
         if (library.isEmpty()) {
             _queue.value = emptyList()
@@ -338,8 +594,10 @@ class MorphPlaybackController(
         val targetIndex = orderedQueue.indexOfFirst { it.id == resolvedId }.coerceAtLeast(0)
         val targetSong = orderedQueue.getOrNull(targetIndex)
 
-        val effectiveStartPos = if (playingId != null && targetSong?.id == playingId && controller != null) {
+        val effectiveStartPos = if (!forceRestartTrack && playingId != null && targetSong?.id == playingId) {
             controller.currentPosition.coerceAtLeast(0L)
+        } else if (forceRestartTrack) {
+            startPositionMs.coerceAtLeast(0L)
         } else {
             val dur = targetSong?.durationMs ?: 0L
             if (dur > 0L && startPositionMs >= dur - 1500L) 0L else startPositionMs.coerceAtLeast(0L)
@@ -380,7 +638,7 @@ class MorphPlaybackController(
                 val upcoming = pickNextMagicSong(orderedQueue, targetSong)
                 magicUpcomingSong = upcoming
 
-                if (playingId != null && targetSong?.id == playingId && controller.mediaItemCount > 0) {
+                if (!forceRestartTrack && playingId != null && targetSong?.id == playingId && controller.mediaItemCount > 0) {
                     val currentIdx = controller.currentMediaItemIndex
                     if (currentIdx + 1 < controller.mediaItemCount) {
                         controller.removeMediaItems(currentIdx + 1, controller.mediaItemCount)
@@ -399,7 +657,7 @@ class MorphPlaybackController(
             } else {
                 resetMagicTracking()
                 val mediaItems = orderedQueue.map { songToMediaItem(it) }
-                if (playingId != null && targetSong?.id == playingId && controller.mediaItemCount > 0) {
+                if (!forceRestartTrack && playingId != null && targetSong?.id == playingId && controller.mediaItemCount > 0) {
                     val currentIdx = controller.currentMediaItemIndex
                     if (currentIdx + 1 < controller.mediaItemCount) {
                         controller.removeMediaItems(currentIdx + 1, controller.mediaItemCount)
@@ -628,7 +886,7 @@ class MorphPlaybackController(
         _playbackState.update { it.copy(shuffleMode = mode) }
         val currentSongId = _playbackState.value.currentSong?.id ?: fallbackAnchorSongId
         val currentPos = if (_playbackState.value.currentSong != null) {
-            mediaController?.currentPosition ?: _playbackState.value.positionMs
+            currentEffectivePositionMs(_playbackState.value.currentSong?.id)
         } else {
             0L
         }
@@ -693,6 +951,9 @@ class MorphPlaybackController(
     }
 
     private fun pickNextMagicSong(pool: List<Song>, currentSong: Song?): Song? {
+        if (pendingMagicNextQueue.isNotEmpty()) {
+            return pendingMagicNextQueue.removeFirst()
+        }
         return MagicShuffleEngine.pickNext(
             library = pool,
             currentSong = currentSong,
@@ -787,22 +1048,28 @@ class MorphPlaybackController(
         progressJob = null
     }
 
+    private fun currentEffectivePositionMs(songId: String?): Long {
+        val controller = mediaController ?: return _playbackState.value.positionMs.coerceAtLeast(0L)
+        val rawPos = controller.currentPosition.coerceAtLeast(0L)
+        return if (
+            songId != null &&
+            pendingRestoreSongId == songId &&
+            pendingRestorePositionMs > 0L &&
+            !controller.isPlaying &&
+            rawPos == 0L
+        ) {
+            pendingRestorePositionMs
+        } else {
+            rawPos
+        }
+    }
+
     fun persistMemoryNow() {
         val controller = mediaController
         val state = _playbackState.value
         val currentSongId = state.currentSong?.id
         if (controller != null && currentSongId != null) {
-            val rawPos = controller.currentPosition.coerceAtLeast(0L)
-            val posToSave = if (
-                pendingRestoreSongId == currentSongId &&
-                pendingRestorePositionMs > 0L &&
-                !controller.isPlaying &&
-                rawPos == 0L
-            ) {
-                pendingRestorePositionMs
-            } else {
-                rawPos
-            }
+            val posToSave = currentEffectivePositionMs(currentSongId)
             _playbackState.update { it.copy(positionMs = posToSave) }
         }
         persistCurrentState()
@@ -846,11 +1113,17 @@ class MorphPlaybackController(
 
     private fun songToMediaItem(song: Song): MediaItem {
         val artworkUri = song.artworkPath?.let { Uri.fromFile(File(it)) }
+        val extras = Bundle().apply {
+            putLong(EchoListeningTracker.EXTRA_TRACK_DURATION_MS, song.durationMs)
+            activePlaybackCollectionId?.let { putString(EchoListeningTracker.EXTRA_COLLECTION_ID, it) }
+            activePlaybackCollectionName?.let { putString(EchoListeningTracker.EXTRA_COLLECTION_NAME, it) }
+        }
         val metadata = MediaMetadata.Builder()
             .setTitle(song.title)
             .setArtist(song.artist)
             .setAlbumTitle(song.album)
             .setArtworkUri(artworkUri)
+            .setExtras(extras)
             .build()
         return MediaItem.Builder()
             .setMediaId(song.id)

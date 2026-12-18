@@ -68,7 +68,9 @@ fun FloatingPlaybackBar(
     playbackState: PlaybackState,
     theme: ThemeConfig,
     isFavorite: Boolean = false,
+    playbackSourceLabel: String? = null,
     onBarTapped: () -> Unit,
+    onLongPress: (() -> Unit)? = null,
     onToggleFavorite: () -> Unit = {},
     onToggleFavoritesFilter: () -> Unit = {},
     onSeekTo: (Long) -> Unit,
@@ -166,7 +168,11 @@ fun FloatingPlaybackBar(
                             intensity = theme.playbackControls.hapticIntensity,
                             event = HapticHelper.HapticEvent.SECONDARY_ACTION
                         )
-                        onToggleFavoritesFilter()
+                        if (onLongPress != null) {
+                            onLongPress()
+                        } else {
+                            onToggleFavoritesFilter()
+                        }
                     }
                 )
                 .drawWithContent {
@@ -236,8 +242,13 @@ fun FloatingPlaybackBar(
                         overflow = TextOverflow.Ellipsis
                     )
                     if (bar.showArtist && song != null) {
+                        val artistLine = if (!playbackSourceLabel.isNullOrBlank()) {
+                            "${song.artist} · $playbackSourceLabel"
+                        } else {
+                            song.artist
+                        }
                         Text(
-                            text = song.artist,
+                            text = artistLine,
                             fontFamily = fontFamily,
                             fontWeight = FontWeight.Normal,
                             fontSize = 11.sp,

@@ -84,8 +84,11 @@ fun CoverFlowCarousel(
     sourceState: MusicSourceState,
     onFocusedIndexChanged: (Int) -> Unit,
     onFocusedCardTapped: (Int) -> Unit,
+    onCardLongPress: (Song) -> Unit = {},
     onToggleFavorite: (String) -> Unit = {},
     onDisableFavoritesFilter: () -> Unit = {},
+    emptyCollectionName: String? = null,
+    onAddSongsToCollection: () -> Unit = {},
     onDragStateChanged: (Boolean) -> Unit,
     onChooseFolder: () -> Unit,
     modifier: Modifier = Modifier
@@ -120,7 +123,9 @@ fun CoverFlowCarousel(
                 cardHeight = cardHeight,
                 theme = theme,
                 sourceState = sourceState,
-                isFavoritesEmpty = favoritesOnlyMode && hasLibrarySongs,
+                isFavoritesEmpty = favoritesOnlyMode && hasLibrarySongs && emptyCollectionName == null,
+                emptyCollectionName = emptyCollectionName,
+                onAddSongsToCollection = onAddSongsToCollection,
                 onChooseFolder = onChooseFolder,
                 onDisableFavoritesFilter = onDisableFavoritesFilter
             )
@@ -319,6 +324,7 @@ fun CoverFlowCarousel(
                                 }
                             },
                             onToggleFavorite = { onToggleFavorite(song.id) },
+                            onLongPress = { onCardLongPress(song) },
                             modifier = Modifier
                                 .requiredSize(
                                     width = cardWidth + 72.dp,
@@ -512,6 +518,8 @@ private fun EmptyStateCarousel(
     theme: ThemeConfig,
     sourceState: MusicSourceState,
     isFavoritesEmpty: Boolean = false,
+    emptyCollectionName: String? = null,
+    onAddSongsToCollection: () -> Unit = {},
     onChooseFolder: () -> Unit,
     onDisableFavoritesFilter: () -> Unit = {}
 ) {
@@ -565,7 +573,11 @@ private fun EmptyStateCarousel(
                 )
                 .clip(shape)
                 .clickable(
-                    onClick = if (isFavoritesEmpty) onDisableFavoritesFilter else onChooseFolder
+                    onClick = when {
+                        emptyCollectionName != null -> onAddSongsToCollection
+                        isFavoritesEmpty -> onDisableFavoritesFilter
+                        else -> onChooseFolder
+                    }
                 )
                 .testTag("empty_state_choose_folder_card")
         ) {
@@ -576,7 +588,51 @@ private fun EmptyStateCarousel(
                     .fillMaxSize()
                     .padding(horizontal = 18.dp, vertical = 20.dp)
             ) {
-                if (isFavoritesEmpty) {
+                if (emptyCollectionName != null) {
+                    Icon(
+                        imageVector = Icons.Outlined.FolderOpen,
+                        contentDescription = null,
+                        tint = colors.activeAccentColor.copy(alpha = 0.88f),
+                        modifier = Modifier.size(32.dp)
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = "This collection is empty.",
+                        fontFamily = MorphFonts.resolve(theme.typography.fontFamily),
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 15.5.sp,
+                        lineHeight = 21.sp,
+                        color = colors.primaryTextColor,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = emptyCollectionName,
+                        fontFamily = MorphFonts.PlusJakartaSans,
+                        fontSize = 11.5.sp,
+                        color = colors.secondaryTextColor,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(18.dp))
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = colors.activeAccentColor.copy(alpha = 0.16f),
+                        border = BorderStroke(0.75.dp, colors.activeAccentColor.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable(onClick = onAddSongsToCollection)
+                            .testTag("empty_collection_add_songs_button")
+                    ) {
+                        Text(
+                            text = "Add songs",
+                            fontFamily = MorphFonts.PlusJakartaSans,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.sp,
+                            color = colors.activeAccentColor,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                        )
+                    }
+                } else if (isFavoritesEmpty) {
                     Icon(
                         imageVector = Icons.Rounded.FavoriteBorder,
                         contentDescription = null,

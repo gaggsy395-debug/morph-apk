@@ -8,8 +8,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,6 +43,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -97,6 +100,7 @@ fun MinimalSearchOverlay(
     onQueryChanged: (String) -> Unit,
     onFavoritesFilterChanged: (Boolean) -> Unit = {},
     onToggleFavorite: (String) -> Unit = {},
+    onOpenSongMenu: (Song) -> Unit = {},
     onSelectSong: (Song) -> Unit,
     onChooseFolder: () -> Unit,
     onDismiss: () -> Unit,
@@ -423,6 +427,7 @@ fun MinimalSearchOverlay(
                                             isFavorite = song.id in favoriteSongIds,
                                             theme = theme,
                                             onToggleFavorite = { onToggleFavorite(song.id) },
+                                            onOpenMenu = { onOpenSongMenu(song) },
                                             onClick = {
                                                 HapticHelper.perform(
                                                     view = view,
@@ -498,6 +503,7 @@ private fun SearchFilterPill(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SearchTrackRow(
     song: Song,
@@ -505,11 +511,13 @@ private fun SearchTrackRow(
     isFavorite: Boolean,
     theme: ThemeConfig,
     onToggleFavorite: () -> Unit,
+    onOpenMenu: () -> Unit,
     onClick: () -> Unit
 ) {
     val colors = theme.colors
     val fontFamily = MorphFonts.resolve(theme.typography.fontFamily)
     val context = LocalContext.current
+    val view = LocalView.current
     val artworkRequest = remember(song.artworkPath) {
         song.artworkPath?.let { path ->
             ImageRequest.Builder(context).data(File(path)).crossfade(true).build()
@@ -521,11 +529,22 @@ private fun SearchTrackRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = {
+                    HapticHelper.perform(
+                        view = view,
+                        enabled = theme.playbackControls.hapticEnabled,
+                        intensity = theme.playbackControls.hapticIntensity,
+                        event = HapticHelper.HapticEvent.SECONDARY_ACTION
+                    )
+                    onOpenMenu()
+                }
+            )
             .background(
                 if (isPlaying) colors.activeAccentColor.copy(alpha = 0.10f) else Color.Transparent
             )
-            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
             .testTag("search_result_${song.id}")
     ) {
         Box(
@@ -597,10 +616,10 @@ private fun SearchTrackRow(
 
         Spacer(modifier = Modifier.width(8.dp))
 
-        val view = LocalView.current
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
+                .minimumInteractiveComponentSize()
                 .size(34.dp)
                 .clip(CircleShape)
                 .clickable {
@@ -628,7 +647,7 @@ private fun SearchTrackRow(
             )
         }
 
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(2.dp))
 
         Text(
             text = TimeFormatter.formatDuration(song.durationMs),
@@ -636,5 +655,19 @@ private fun SearchTrackRow(
             fontSize = 11.sp,
             color = if (isPlaying) colors.activeAccentColor else colors.mutedTextColor
         )
+
+        IconButton(
+            onClick = onOpenMenu,
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("search_menu_${song.id}")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.MoreVert,
+                contentDescription = "More options for ${song.title}",
+                tint = colors.mutedTextColor.copy(alpha = 0.78f),
+                modifier = Modifier.size(18.dp)
+            )
+        }
     }
 }

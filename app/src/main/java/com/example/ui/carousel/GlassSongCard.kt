@@ -87,6 +87,7 @@ fun GlassSongCard(
     isFavorite: Boolean = false,
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit = {},
+    onLongPress: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val carousel = theme.carousel
@@ -212,17 +213,19 @@ fun GlassSongCard(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = onClick,
-                    onLongClick = if (isFocused) {
-                        {
-                            HapticHelper.perform(
-                                view = view,
-                                enabled = theme.playbackControls.hapticEnabled,
-                                intensity = theme.playbackControls.hapticIntensity,
-                                event = HapticHelper.HapticEvent.SECONDARY_ACTION
-                            )
+                    onLongClick = {
+                        HapticHelper.perform(
+                            view = view,
+                            enabled = theme.playbackControls.hapticEnabled,
+                            intensity = theme.playbackControls.hapticIntensity,
+                            event = HapticHelper.HapticEvent.SECONDARY_ACTION
+                        )
+                        if (onLongPress != null) {
+                            onLongPress()
+                        } else if (isFocused) {
                             onToggleFavorite()
                         }
-                    } else null
+                    }
                 )
                 .drawWithContent {
                     // Tinted glass body & subtle internal top illumination before foreground content

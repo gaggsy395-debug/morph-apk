@@ -2,6 +2,8 @@ package com.example
 
 import android.app.Application
 import com.example.data.artwork.ArtworkManager
+import com.example.data.collections.CollectionRepository
+import com.example.data.echo.EchoRepository
 import com.example.data.local.MorphDatabase
 import com.example.data.music.MetadataExtractor
 import com.example.data.music.MusicRepositoryImpl
@@ -14,6 +16,9 @@ import com.example.playback.controller.MorphPlaybackController
 
 class MorphApplication : Application() {
 
+    lateinit var database: MorphDatabase
+        private set
+
     lateinit var settingsDataStore: SettingsDataStore
         private set
 
@@ -23,12 +28,18 @@ class MorphApplication : Application() {
     lateinit var themeRepository: ThemeRepository
         private set
 
+    lateinit var collectionRepository: CollectionRepository
+        private set
+
+    lateinit var echoRepository: EchoRepository
+        private set
+
     lateinit var playbackController: MorphPlaybackController
         private set
 
     override fun onCreate() {
         super.onCreate()
-        val database = MorphDatabase.getInstance(this)
+        database = MorphDatabase.getInstance(this)
         val artworkManager = ArtworkManager(this)
         val metadataExtractor = MetadataExtractor(this, artworkManager)
         val scanner = SafMusicScanner(
@@ -45,6 +56,14 @@ class MorphApplication : Application() {
             artworkManager = artworkManager
         )
         themeRepository = ThemeRepositoryImpl(settingsDataStore)
+        collectionRepository = CollectionRepository(
+            collectionDao = database.collectionDao(),
+            songDao = database.songDao()
+        )
+        echoRepository = EchoRepository(
+            echoDao = database.echoDao(),
+            songDao = database.songDao()
+        )
         playbackController = MorphPlaybackController(this, settingsDataStore)
     }
 }

@@ -16,6 +16,8 @@ import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.example.MainActivity
+import com.example.MorphApplication
+import com.example.playback.tracking.EchoListeningTracker
 import com.example.playback.visualizer.AudioAnalyzerSink
 import com.example.playback.visualizer.AudioSpectrumBus
 
@@ -23,6 +25,7 @@ import com.example.playback.visualizer.AudioSpectrumBus
 class MorphPlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
+    private var echoTracker: EchoListeningTracker? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -71,6 +74,13 @@ class MorphPlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
+        val app = application as MorphApplication
+        echoTracker = EchoListeningTracker(
+            player = player,
+            echoDao = app.database.echoDao(),
+            settingsDataStore = app.settingsDataStore
+        )
+
         mediaSession = MediaSession.Builder(this, player)
             .setSessionActivity(sessionActivityPendingIntent)
             .build()
@@ -89,6 +99,8 @@ class MorphPlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         AudioSpectrumBus.clear()
+        echoTracker?.release()
+        echoTracker = null
         mediaSession?.run {
             player.release()
             release()

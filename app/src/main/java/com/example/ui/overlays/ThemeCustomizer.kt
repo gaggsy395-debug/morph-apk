@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -16,8 +17,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.TextFields
@@ -68,10 +74,19 @@ fun ThemeCustomizer(
     shuffleMode: ShuffleMode,
     favoritesOnlyMode: Boolean = false,
     favoritesCount: Int = 0,
+    collectionsCount: Int = 0,
+    echoTrackingEnabled: Boolean = true,
+    showSmartCollections: Boolean = false,
     importExportStatus: String?,
     onEnterLayoutEditor: () -> Unit,
     onSelectShuffleMode: (ShuffleMode) -> Unit,
     onToggleFavoritesOnly: (Boolean) -> Unit = {},
+    onOpenCollections: () -> Unit = {},
+    onOpenEcho: () -> Unit = {},
+    onToggleEchoTracking: (Boolean) -> Unit = {},
+    onToggleSmartCollections: (Boolean) -> Unit = {},
+    onExportEchoData: () -> Unit = {},
+    onRequestClearEchoHistory: () -> Unit = {},
     onPreviewUpdate: ((ThemeConfig) -> ThemeConfig) -> Unit,
     onSelectTheme: (String) -> Unit,
     onResetEntireTheme: () -> Unit,
@@ -175,8 +190,17 @@ fun ThemeCustomizer(
                         shuffleMode = shuffleMode,
                         favoritesOnlyMode = favoritesOnlyMode,
                         favoritesCount = favoritesCount,
+                        collectionsCount = collectionsCount,
+                        echoTrackingEnabled = echoTrackingEnabled,
+                        showSmartCollections = showSmartCollections,
                         onSelectShuffleMode = onSelectShuffleMode,
                         onToggleFavoritesOnly = onToggleFavoritesOnly,
+                        onOpenCollections = onOpenCollections,
+                        onOpenEcho = onOpenEcho,
+                        onToggleEchoTracking = onToggleEchoTracking,
+                        onToggleSmartCollections = onToggleSmartCollections,
+                        onExportEchoData = onExportEchoData,
+                        onRequestClearEchoHistory = onRequestClearEchoHistory,
                         onPreviewUpdate = onPreviewUpdate,
                         onChooseFolder = onChooseFolder,
                         onRescanFolder = onRescanFolder,
@@ -224,8 +248,17 @@ private fun LibrarySettingsTab(
     shuffleMode: ShuffleMode,
     favoritesOnlyMode: Boolean,
     favoritesCount: Int,
+    collectionsCount: Int,
+    echoTrackingEnabled: Boolean,
+    showSmartCollections: Boolean,
     onSelectShuffleMode: (ShuffleMode) -> Unit,
     onToggleFavoritesOnly: (Boolean) -> Unit,
+    onOpenCollections: () -> Unit,
+    onOpenEcho: () -> Unit,
+    onToggleEchoTracking: (Boolean) -> Unit,
+    onToggleSmartCollections: (Boolean) -> Unit,
+    onExportEchoData: () -> Unit,
+    onRequestClearEchoHistory: () -> Unit,
     onPreviewUpdate: ((ThemeConfig) -> ThemeConfig) -> Unit,
     onChooseFolder: () -> Unit,
     onRescanFolder: () -> Unit,
@@ -265,9 +298,9 @@ private fun LibrarySettingsTab(
             MorphToggleRow(
                 label = "Play favorites only",
                 description = if (favoritesCount == 0) {
-                    "No favorites saved yet — long-press any card to like"
+                    "No favorites saved yet — tap the heart icon on any card"
                 } else {
-                    "$favoritesCount favorite track${if (favoritesCount == 1) "" else "s"} · long-press playback bar anytime"
+                    "$favoritesCount favorite track${if (favoritesCount == 1) "" else "s"}"
                 },
                 checked = favoritesOnlyMode,
                 theme = theme,
@@ -312,6 +345,167 @@ private fun LibrarySettingsTab(
                     }
                 )
             }
+        }
+
+        MorphSettingsCard(
+            title = "Collections & Echo",
+            subtitle = "Private playlists & on-device listening insights",
+            theme = theme
+        ) {
+            SettingsNavigationActionRow(
+                icon = Icons.Rounded.LibraryMusic,
+                label = "Collections",
+                description = if (collectionsCount == 0) "Create and organize playlists" else "$collectionsCount collection${if (collectionsCount == 1) "" else "s"}",
+                theme = theme,
+                onClick = onOpenCollections,
+                modifier = Modifier.testTag("settings_open_collections")
+            )
+            SettingsNavigationActionRow(
+                icon = Icons.Rounded.GraphicEq,
+                label = "Listening insights",
+                description = "Open MORPH Echo listening story",
+                theme = theme,
+                onClick = onOpenEcho,
+                modifier = Modifier.testTag("settings_open_echo")
+            )
+            MorphToggleRow(
+                label = "Smart collections",
+                description = "Show On Repeat, Most Loved & Rediscover in Collections",
+                checked = showSmartCollections,
+                theme = theme,
+                onCheckedChange = onToggleSmartCollections
+            )
+            MorphToggleRow(
+                label = "Track listening history",
+                description = "Stored privately on this device for Echo insights",
+                checked = echoTrackingEnabled,
+                theme = theme,
+                onCheckedChange = onToggleEchoTracking
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = theme.colors.secondaryNavyColor.copy(alpha = 0.52f),
+                    border = BorderStroke(0.7.dp, theme.colors.glassHighlightColor.copy(alpha = 0.14f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onExportEchoData)
+                        .testTag("settings_export_echo")
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = null,
+                            tint = theme.colors.secondaryTextColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Export data",
+                            fontFamily = MorphFonts.PlusJakartaSans,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.sp,
+                            color = theme.colors.primaryTextColor
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFFFF7182).copy(alpha = 0.10f),
+                    border = BorderStroke(0.7.dp, Color(0xFFFF7182).copy(alpha = 0.28f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onRequestClearEchoHistory)
+                        .testTag("settings_clear_echo")
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = null,
+                            tint = Color(0xFFFF7182),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Clear history",
+                            fontFamily = MorphFonts.PlusJakartaSans,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.sp,
+                            color = Color(0xFFFF7182)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsNavigationActionRow(
+    icon: ImageVector,
+    label: String,
+    description: String,
+    theme: ThemeConfig,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = theme.colors.secondaryNavyColor.copy(alpha = 0.44f),
+        border = BorderStroke(0.65.dp, theme.colors.glassHighlightColor.copy(alpha = 0.12f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = theme.colors.activeAccentColor,
+                modifier = Modifier.size(19.dp)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    fontFamily = MorphFonts.PlusJakartaSans,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 13.sp,
+                    color = theme.colors.primaryTextColor
+                )
+                Text(
+                    text = description,
+                    fontFamily = MorphFonts.PlusJakartaSans,
+                    fontSize = 11.sp,
+                    color = theme.colors.secondaryTextColor
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = theme.colors.mutedTextColor,
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }

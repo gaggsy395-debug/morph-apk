@@ -9,6 +9,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -34,8 +35,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -44,25 +47,38 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.design.MorphFonts
+import com.example.domain.models.BrowsingSource
+import com.example.domain.models.ShuffleMode
 import com.example.ui.carousel.CoverFlowCarousel
+import com.example.ui.components.CollectionSelector
 import com.example.ui.components.FloatingPlaybackBar
 import com.example.ui.components.MinimalSearchButton
 import com.example.ui.components.MinimalSettingsButton
 import com.example.ui.components.MorphWordmark
 import com.example.ui.components.PlaybackControls
 import com.example.ui.effects.AmbientBackground
+import com.example.ui.overlays.AddToCollectionOverlay
+import com.example.ui.overlays.CollectionsOverlay
+import com.example.ui.overlays.ConfirmGlassDialog
+import com.example.ui.overlays.EchoOverlay
 import com.example.ui.overlays.EditableComponentFrame
 import com.example.ui.overlays.EditableLayoutElement
 import com.example.ui.overlays.LayoutEditorOverlay
 import com.example.ui.overlays.MinimalSearchOverlay
 import com.example.ui.overlays.SettingsOverlay
+import com.example.ui.overlays.SongContextMenuOverlay
+import com.example.ui.overlays.SongDetailsDialog
+import com.example.ui.overlays.ThemedCollectionEditorDialog
 import com.example.ui.theme.MorphTheme
+import kotlinx.coroutines.launch
 
 @Composable
 fun MorphPlayerScreen(
     viewModel: MorphViewModel
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
@@ -75,6 +91,7 @@ fun MorphPlayerScreen(
             lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
+
     val theme by viewModel.activeTheme.collectAsStateWithLifecycle()
     val savedThemes by viewModel.savedThemes.collectAsStateWithLifecycle()
     val canUndoTheme by viewModel.canUndoTheme.collectAsStateWithLifecycle()
@@ -82,12 +99,31 @@ fun MorphPlayerScreen(
     val sourceState by viewModel.sourceState.collectAsStateWithLifecycle()
     val allLibrarySongs by viewModel.allLibrarySongs.collectAsStateWithLifecycle()
     val favoriteSongIds by viewModel.favoriteSongIds.collectAsStateWithLifecycle()
-    val queueSongs by viewModel.queueSongs.collectAsStateWithLifecycle()
+    val echoPrefs by viewModel.echoPrefs.collectAsStateWithLifecycle()
+    val displayedSongs by viewModel.displayedCarouselSongs.collectAsStateWithLifecycle()
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
     val focusedIndex by viewModel.focusedIndex.collectAsStateWithLifecycle()
     val focusedSong by viewModel.focusedSong.collectAsStateWithLifecycle()
+    val collections by viewModel.collections.collectAsStateWithLifecycle()
+    val smartCollections by viewModel.smartCollections.collectAsStateWithLifecycle()
+    val browsingSource by viewModel.browsingSource.collectAsStateWithLifecycle()
+
     val isSettingsOpen by viewModel.isSettingsOpen.collectAsStateWithLifecycle()
     val isSearchOpen by viewModel.isSearchOpen.collectAsStateWithLifecycle()
+    val isCollectionsOpen by viewModel.isCollectionsOpen.collectAsStateWithLifecycle()
+    val editingCollectionId by viewModel.editingCollectionId.collectAsStateWithLifecycle()
+    val isEchoOpen by viewModel.isEchoOpen.collectAsStateWithLifecycle()
+    val echoPeriod by viewModel.echoPeriod.collectAsStateWithLifecycle()
+    val echoSummary by viewModel.echoSummary.collectAsStateWithLifecycle()
+
+    val contextMenuSong by viewModel.contextMenuSong.collectAsStateWithLifecycle()
+    val addToCollectionSong by viewModel.addToCollectionSong.collectAsStateWithLifecycle()
+    val songDetailsTarget by viewModel.songDetailsTarget.collectAsStateWithLifecycle()
+    val collectionEditorState by viewModel.collectionEditorState.collectAsStateWithLifecycle()
+    val pickedCollectionCoverUri by viewModel.pickedCollectionCoverUri.collectAsStateWithLifecycle()
+    val confirmDeleteCollection by viewModel.confirmDeleteCollection.collectAsStateWithLifecycle()
+    val confirmClearEcho by viewModel.confirmClearEcho.collectAsStateWithLifecycle()
+
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val searchFavoritesOnly by viewModel.searchFavoritesOnly.collectAsStateWithLifecycle()
     val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
@@ -121,6 +157,21 @@ fun MorphPlayerScreen(
         }
     }
 
+    val collectionCoverPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) {
+            }
+            viewModel.onCollectionCoverPicked(uri.toString())
+        }
+    }
+
     val exportThemeLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
@@ -133,6 +184,24 @@ fun MorphPlayerScreen(
                 viewModel.setExportStatus("Exported '${theme.name}' JSON successfully.")
             } catch (e: Exception) {
                 viewModel.setExportStatus("Export failed: ${e.localizedMessage}")
+            }
+        }
+    }
+
+    val exportEchoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                try {
+                    val json = viewModel.exportEchoDataJson()
+                    context.contentResolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(json.toByteArray())
+                    }
+                    viewModel.setExportStatus("Exported listening history JSON.")
+                } catch (e: Exception) {
+                    viewModel.setExportStatus("Export failed: ${e.localizedMessage}")
+                }
             }
         }
     }
@@ -156,6 +225,23 @@ fun MorphPlayerScreen(
         activeSong = activeBackgroundSong
     )
 
+    val anyOverlayOpen = isSettingsOpen || isSearchOpen || isLayoutEditorOpen ||
+        isCollectionsOpen || isEchoOpen || contextMenuSong != null ||
+        addToCollectionSong != null || songDetailsTarget != null ||
+        collectionEditorState != null || confirmDeleteCollection != null || confirmClearEcho
+
+    val playbackSourceLabel = playbackState.activePlaybackCollectionName?.takeIf { activeName ->
+        when (val browse = browsingSource) {
+            is BrowsingSource.AllMusic -> true
+            is BrowsingSource.CustomCollection -> browse.collectionId != playbackState.activePlaybackCollectionId
+            is BrowsingSource.Smart -> browse.type.id != playbackState.activePlaybackCollectionId
+        } && activeName.isNotBlank()
+    }
+
+    val emptyCollectionName = (browsingSource as? BrowsingSource.CustomCollection)?.name?.takeIf {
+        displayedSongs.isEmpty()
+    }
+
     MorphTheme(themeConfig = adaptedTheme) {
         Box(modifier = Modifier.fillMaxSize()) {
             // 1. Edge-to-edge atmospheric background (blurred song cover + dynamic glow)
@@ -172,10 +258,10 @@ fun MorphPlayerScreen(
                     .navigationBarsPadding()
             ) {
                 val totalHeight = maxHeight
-                val topSpacerHeight = (totalHeight * 0.022f).coerceIn(8.dp, 22.dp)
-                val midBreathingHeight = (totalHeight * 0.022f).coerceIn(10.dp, 22.dp)
-                val controlsGapHeight = (totalHeight * 0.022f).coerceIn(10.dp, 20.dp)
-                val bottomSafeSpacer = (totalHeight * 0.026f).coerceIn(12.dp, 24.dp)
+                val topSpacerHeight = (totalHeight * 0.020f).coerceIn(8.dp, 20.dp)
+                val midBreathingHeight = (totalHeight * 0.020f).coerceIn(10.dp, 20.dp)
+                val controlsGapHeight = (totalHeight * 0.020f).coerceIn(10.dp, 20.dp)
+                val bottomSafeSpacer = (totalHeight * 0.024f).coerceIn(12.dp, 22.dp)
 
                 // Top-left minimal search & top-right minimal settings buttons (hidden during layout editing)
                 if (!isLayoutEditorOpen) {
@@ -199,9 +285,9 @@ fun MorphPlayerScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    Spacer(modifier = Modifier.height(topSpacerHeight + 10.dp))
+                    Spacer(modifier = Modifier.height(topSpacerHeight + 8.dp))
 
-                    // Branding (top visual zone)
+                    // Branding (tap opens Echo listening story) + quiet collection selector underneath
                     if (adaptedTheme.visibility.showBranding) {
                         EditableComponentFrame(
                             element = EditableLayoutElement.BRANDING,
@@ -220,15 +306,33 @@ fun MorphPlayerScreen(
                             },
                             modifier = Modifier
                                 .offset(y = adaptedTheme.positions.brandingOffsetYDp.dp)
-                                .padding(horizontal = 24.dp, vertical = 2.dp)
+                                .padding(horizontal = 24.dp, vertical = 1.dp)
                         ) {
-                            MorphWordmark(theme = adaptedTheme)
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                MorphWordmark(
+                                    theme = adaptedTheme,
+                                    onClick = if (isLayoutEditorOpen) null else viewModel::openEcho
+                                )
+                                if (!isLayoutEditorOpen) {
+                                    CollectionSelector(
+                                        label = browsingSource.label,
+                                        theme = adaptedTheme,
+                                        onClick = viewModel::openCollections
+                                    )
+                                }
+                            }
                         }
+                    } else if (!isLayoutEditorOpen) {
+                        CollectionSelector(
+                            label = browsingSource.label,
+                            theme = adaptedTheme,
+                            onClick = viewModel::openCollections
+                        )
                     }
 
-                    Spacer(modifier = Modifier.height((totalHeight * 0.016f).coerceIn(8.dp, 16.dp)))
+                    Spacer(modifier = Modifier.height((totalHeight * 0.010f).coerceIn(4.dp, 12.dp)))
 
-                    // Signature 3D Cover-Flow Carousel (dominant 23–64% vertical zone)
+                    // Signature 3D Cover-Flow Carousel
                     EditableComponentFrame(
                         element = EditableLayoutElement.CAROUSEL,
                         isEditing = isLayoutEditorOpen,
@@ -250,18 +354,21 @@ fun MorphPlayerScreen(
                             .offset(y = adaptedTheme.positions.carouselOffsetYDp.dp)
                     ) {
                         CoverFlowCarousel(
-                            songs = queueSongs,
+                            songs = displayedSongs,
                             focusedIndex = focusedIndex,
                             playingSongId = playbackState.currentSong?.id,
                             favoriteSongIds = favoriteSongIds,
-                            favoritesOnlyMode = playbackState.favoritesOnlyMode,
+                            favoritesOnlyMode = playbackState.favoritesOnlyMode && browsingSource is BrowsingSource.AllMusic,
                             hasLibrarySongs = allLibrarySongs.isNotEmpty(),
                             theme = adaptedTheme,
                             sourceState = sourceState,
                             onFocusedIndexChanged = viewModel::onFocusedIndexChanged,
                             onFocusedCardTapped = viewModel::onFocusedCardTapped,
+                            onCardLongPress = viewModel::openSongContextMenu,
                             onToggleFavorite = viewModel::toggleFavorite,
                             onDisableFavoritesFilter = { viewModel.setFavoritesOnlyMode(false) },
+                            emptyCollectionName = emptyCollectionName,
+                            onAddSongsToCollection = viewModel::openAddSongsForCurrentEmptyBrowseCollection,
                             onDragStateChanged = viewModel::onCarouselDragStateChanged,
                             onChooseFolder = { folderPickerLauncher.launch(null) },
                             modifier = Modifier.fillMaxSize()
@@ -270,7 +377,7 @@ fun MorphPlayerScreen(
 
                     Spacer(modifier = Modifier.height(midBreathingHeight))
 
-                    // Floating Playback Information Bar (70–78% vertical zone)
+                    // Floating Playback Information Bar
                     if (adaptedTheme.visibility.showPlaybackBar) {
                         Box(
                             contentAlignment = Alignment.Center,
@@ -300,7 +407,11 @@ fun MorphPlayerScreen(
                                     playbackState = playbackState,
                                     theme = adaptedTheme,
                                     isFavorite = playbackState.currentSong?.id?.let { it in favoriteSongIds } == true,
+                                    playbackSourceLabel = playbackSourceLabel,
                                     onBarTapped = viewModel::onPlaybackBarTapped,
+                                    onLongPress = playbackState.currentSong?.let { song ->
+                                        { viewModel.openSongContextMenu(song) }
+                                    },
                                     onToggleFavorite = { playbackState.currentSong?.id?.let(viewModel::toggleFavorite) },
                                     onToggleFavoritesFilter = viewModel::toggleFavoritesOnlyMode,
                                     onSeekTo = viewModel::seekTo
@@ -311,7 +422,7 @@ fun MorphPlayerScreen(
 
                     Spacer(modifier = Modifier.height(controlsGapHeight))
 
-                    // Primary Playback Controls (79–90% vertical zone)
+                    // Primary Playback Controls
                     if (adaptedTheme.visibility.showPlaybackControls) {
                         EditableComponentFrame(
                             element = EditableLayoutElement.CONTROLS,
@@ -348,9 +459,50 @@ fun MorphPlayerScreen(
                 }
             }
 
-            // Subtle ephemeral mode feedback pill (e.g. "Magic Shuffle")
+            // Quiet one-time dismissible discovery hint (Echo first, then Collections)
+            val showEchoHint = !echoPrefs.echoHintDismissed && !anyOverlayOpen && allLibrarySongs.isNotEmpty()
+            val showCollectionsHint = echoPrefs.echoHintDismissed && !echoPrefs.collectionsHintDismissed &&
+                !anyOverlayOpen && allLibrarySongs.isNotEmpty()
+            val activeHintText = when {
+                playbackModeCue != null -> null
+                showEchoHint -> "Tap MORPH to explore your listening story."
+                showCollectionsHint -> "Long-press a card to add it to a collection."
+                else -> null
+            }
+
             AnimatedVisibility(
-                visible = playbackModeCue != null && !isSettingsOpen && !isSearchOpen && !isLayoutEditorOpen,
+                visible = activeHintText != null && !anyOverlayOpen,
+                enter = fadeIn(tween(240)),
+                exit = fadeOut(tween(200)),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 104.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = adaptedTheme.colors.midnightNavyColor.copy(alpha = 0.84f),
+                    border = BorderStroke(0.65.dp, adaptedTheme.colors.glassHighlightColor.copy(alpha = 0.22f)),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable {
+                            if (showEchoHint) viewModel.dismissEchoHint()
+                            else viewModel.dismissCollectionsHint()
+                        }
+                ) {
+                    Text(
+                        text = activeHintText.orEmpty(),
+                        fontFamily = MorphFonts.PlusJakartaSans,
+                        fontSize = 11.sp,
+                        color = adaptedTheme.colors.secondaryTextColor,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
+            // Subtle ephemeral mode feedback pill
+            AnimatedVisibility(
+                visible = playbackModeCue != null && !anyOverlayOpen,
                 enter = fadeIn(tween(160)),
                 exit = fadeOut(tween(240)),
                 modifier = Modifier
@@ -359,7 +511,7 @@ fun MorphPlayerScreen(
                     .padding(bottom = 148.dp)
             ) {
                 val cueText = playbackModeCue.orEmpty()
-                val isMagicCue = cueText == com.example.domain.models.ShuffleMode.MAGIC_SHUFFLE.label
+                val isMagicCue = cueText == ShuffleMode.MAGIC_SHUFFLE.label
                 val isFavoritesCue = cueText.contains("Favorites", ignoreCase = true)
                 val highlightCue = isMagicCue || isFavoritesCue
                 Surface(
@@ -396,7 +548,7 @@ fun MorphPlayerScreen(
                         }
                         Text(
                             text = cueText,
-                            fontFamily = com.example.core.design.MorphFonts.PlusJakartaSans,
+                            fontFamily = MorphFonts.PlusJakartaSans,
                             fontWeight = FontWeight.Medium,
                             fontSize = 11.sp,
                             color = if (highlightCue) adaptedTheme.colors.activeAccentColor else adaptedTheme.colors.primaryTextColor
@@ -405,7 +557,7 @@ fun MorphPlayerScreen(
                 }
             }
 
-            // 3. Same-screen Layout Editor Overlay
+            // Layer 2: Same-screen Layout Editor Overlay
             if (isLayoutEditorOpen) {
                 LayoutEditorOverlay(
                     theme = adaptedTheme,
@@ -418,7 +570,7 @@ fun MorphPlayerScreen(
                 )
             }
 
-            // 4. Glass Settings & Customization Overlay
+            // Layer 2: Glass Settings & Customization Overlay
             SettingsOverlay(
                 visible = isSettingsOpen,
                 theme = adaptedTheme,
@@ -428,6 +580,9 @@ fun MorphPlayerScreen(
                 shuffleMode = playbackState.shuffleMode,
                 favoritesOnlyMode = playbackState.favoritesOnlyMode,
                 favoritesCount = favoriteSongIds.size,
+                collectionsCount = collections.size,
+                echoTrackingEnabled = echoPrefs.trackingEnabled,
+                showSmartCollections = echoPrefs.showSmartCollections,
                 canUndo = canUndoTheme,
                 hasUnsavedChanges = hasUnsavedThemeChanges,
                 importExportStatus = importExportStatus,
@@ -435,6 +590,14 @@ fun MorphPlayerScreen(
                 onEnterLayoutEditor = viewModel::enterLayoutEditor,
                 onSelectShuffleMode = viewModel::setShuffleMode,
                 onToggleFavoritesOnly = viewModel::setFavoritesOnlyMode,
+                onOpenCollections = viewModel::openCollections,
+                onOpenEcho = viewModel::openEcho,
+                onToggleEchoTracking = viewModel::setEchoTrackingEnabled,
+                onToggleSmartCollections = viewModel::setShowSmartCollections,
+                onExportEchoData = {
+                    exportEchoLauncher.launch("morph_echo_history.json")
+                },
+                onRequestClearEchoHistory = viewModel::requestClearEchoHistory,
                 onPreviewUpdate = viewModel::previewThemeUpdate,
                 onSelectTheme = viewModel::selectTheme,
                 onSaveChanges = viewModel::saveThemeChanges,
@@ -463,7 +626,7 @@ fun MorphPlayerScreen(
                 onRestoreFactoryPresets = viewModel::restoreFactoryPresets
             )
 
-            // 5. Minimal Quick-Search Overlay
+            // Layer 2: Minimal Quick-Search Overlay
             MinimalSearchOverlay(
                 visible = isSearchOpen,
                 query = searchQuery,
@@ -476,9 +639,155 @@ fun MorphPlayerScreen(
                 onQueryChanged = viewModel::updateSearchQuery,
                 onFavoritesFilterChanged = viewModel::setSearchFavoritesOnly,
                 onToggleFavorite = viewModel::toggleFavorite,
+                onOpenSongMenu = viewModel::openSongContextMenu,
                 onSelectSong = viewModel::selectSongFromSearch,
                 onChooseFolder = { folderPickerLauncher.launch(null) },
                 onDismiss = viewModel::closeSearch
+            )
+
+            // Layer 2: Collections Switcher & Reorder Overlay
+            CollectionsOverlay(
+                visible = isCollectionsOpen,
+                browsingSource = browsingSource,
+                activePlaybackCollectionId = playbackState.activePlaybackCollectionId,
+                activePlaybackCollectionName = playbackState.activePlaybackCollectionName,
+                allLibrarySongs = allLibrarySongs,
+                collections = collections,
+                smartCollections = smartCollections,
+                showSmartCollections = echoPrefs.showSmartCollections,
+                editingCollectionId = editingCollectionId,
+                theme = adaptedTheme,
+                onSelectBrowseSource = viewModel::selectBrowseSource,
+                onPlayAllMusic = viewModel::playAllMusic,
+                onPlayCollection = viewModel::playCollection,
+                onPlayCollectionTrack = viewModel::playCollectionTrack,
+                onPlaySmartCollection = viewModel::playSmartCollection,
+                onCreateCollection = { viewModel.openCreateCollectionDialog() },
+                onOpenCollectionEditor = viewModel::setEditingCollectionId,
+                onRenameCollection = viewModel::openRenameCollectionDialog,
+                onDeleteCollection = viewModel::requestDeleteCollection,
+                onAddSongsToCollection = viewModel::openAddSongsDialog,
+                onRemoveSongFromCollection = viewModel::removeSongFromCollection,
+                onReorderCollectionTracks = viewModel::reorderCollectionTracks,
+                onDismiss = viewModel::closeCollections
+            )
+
+            // Layer 2: MORPH Echo Listening Insights Overlay
+            EchoOverlay(
+                visible = isEchoOpen,
+                summary = echoSummary,
+                period = echoPeriod,
+                trackingEnabled = echoPrefs.trackingEnabled,
+                theme = adaptedTheme,
+                onSelectPeriod = viewModel::selectEchoPeriod,
+                onTapSong = viewModel::onEchoSongTapped,
+                onSaveTopTracksAsCollection = { name, ids -> viewModel.saveTracksAsCollection(name, ids) },
+                onSaveRecentAsCollection = { ids -> viewModel.saveTracksAsCollection("Recently Played", ids) },
+                onDismiss = viewModel::closeEcho
+            )
+
+            // Layer 1/3: Contextual Song Menu
+            SongContextMenuOverlay(
+                song = contextMenuSong,
+                isFavorite = contextMenuSong?.id?.let { it in favoriteSongIds } == true,
+                currentCollectionName = viewModel.currentBrowseCollectionName,
+                theme = adaptedTheme,
+                onDismiss = viewModel::closeSongContextMenu,
+                onAddToCollection = viewModel::openAddToCollectionForSong,
+                onRemoveFromCurrentCollection = if (viewModel.currentBrowseCollectionName != null) {
+                    viewModel::removeFromCurrentBrowseCollection
+                } else null,
+                onPlayNext = viewModel::playNextSong,
+                onPlayNow = viewModel::playSongNowFromMenu,
+                onToggleFavorite = { viewModel.toggleFavorite(it.id) },
+                onViewInfo = viewModel::openSongDetails
+            )
+
+            // Layer 3: Add To Collection Sheet
+            AddToCollectionOverlay(
+                song = addToCollectionSong,
+                collections = collections,
+                theme = adaptedTheme,
+                onToggleMembership = viewModel::toggleTrackMembership,
+                onCreateNewCollection = { song ->
+                    viewModel.closeAddToCollection()
+                    viewModel.openCreateCollectionDialog(initialSongIds = listOf(song.id))
+                },
+                onDismiss = viewModel::closeAddToCollection
+            )
+
+            // Layer 3: Song Details Dialog
+            SongDetailsDialog(
+                song = songDetailsTarget,
+                theme = adaptedTheme,
+                onDismiss = viewModel::closeSongDetails
+            )
+
+            // Layer 3: Create / Rename / Add Songs Collection Dialog
+            val editor = collectionEditorState
+            ThemedCollectionEditorDialog(
+                visible = editor != null,
+                theme = adaptedTheme,
+                title = when (editor) {
+                    is CollectionEditorState.Create -> "New collection"
+                    is CollectionEditorState.Rename -> "Rename collection"
+                    is CollectionEditorState.AddSongs -> "Edit songs"
+                    null -> ""
+                },
+                initialName = when (editor) {
+                    is CollectionEditorState.Create -> editor.defaultName
+                    is CollectionEditorState.Rename -> editor.collection.name
+                    is CollectionEditorState.AddSongs -> editor.collection.name
+                    null -> ""
+                },
+                initialCoverUri = when (editor) {
+                    is CollectionEditorState.Rename -> editor.collection.coverReference
+                    is CollectionEditorState.AddSongs -> editor.collection.coverReference
+                    else -> null
+                },
+                allSongs = allLibrarySongs,
+                initialSelectedSongIds = when (editor) {
+                    is CollectionEditorState.Create -> editor.initialSongIds
+                    is CollectionEditorState.AddSongs -> editor.collection.orderedTrackIds
+                    else -> emptyList()
+                },
+                showSongPicker = editor !is CollectionEditorState.Rename,
+                confirmLabel = when (editor) {
+                    is CollectionEditorState.Create -> "Create"
+                    else -> "Save"
+                },
+                pickedCoverUriOverride = pickedCollectionCoverUri,
+                onPickCoverImage = {
+                    collectionCoverPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                onConfirm = viewModel::confirmCollectionEditor,
+                onDismiss = viewModel::dismissCollectionEditor
+            )
+
+            // Layer 3: Delete Collection Confirmation
+            ConfirmGlassDialog(
+                visible = confirmDeleteCollection != null,
+                theme = adaptedTheme,
+                title = "Delete collection?",
+                message = "Remove \"${confirmDeleteCollection?.name.orEmpty()}\" from your collections. Your music files and listening history will not be deleted.",
+                confirmLabel = "Delete",
+                isDestructive = true,
+                onConfirm = viewModel::confirmDeleteCollection,
+                onDismiss = viewModel::dismissDeleteCollection
+            )
+
+            // Layer 3: Clear Echo Listening History Confirmation
+            ConfirmGlassDialog(
+                visible = confirmClearEcho,
+                theme = adaptedTheme,
+                title = "Clear listening history?",
+                message = "This permanently removes all MORPH Echo listening stats and history stored on this device. Your songs and collections remain untouched.",
+                confirmLabel = "Clear history",
+                isDestructive = true,
+                onConfirm = viewModel::confirmClearEchoHistory,
+                onDismiss = viewModel::dismissClearEchoHistory
             )
         }
     }

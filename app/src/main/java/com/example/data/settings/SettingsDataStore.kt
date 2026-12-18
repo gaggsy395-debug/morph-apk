@@ -22,7 +22,16 @@ data class StoredPlaybackPrefs(
     val lastPositionMs: Long = 0L,
     val shuffleMode: ShuffleMode = ShuffleMode.OFF,
     val repeatMode: RepeatMode = RepeatMode.OFF,
-    val favoritesOnlyMode: Boolean = false
+    val favoritesOnlyMode: Boolean = false,
+    val activePlaybackCollectionId: String? = null,
+    val activeBrowseCollectionId: String? = null
+)
+
+data class StoredEchoPrefs(
+    val trackingEnabled: Boolean = true,
+    val showSmartCollections: Boolean = false,
+    val echoHintDismissed: Boolean = false,
+    val collectionsHintDismissed: Boolean = false
 )
 
 data class StoredSourcePrefs(
@@ -50,6 +59,13 @@ class SettingsDataStore(private val context: Context) {
         val REPEAT_MODE = intPreferencesKey("repeat_mode")
         val FAVORITE_SONG_IDS = stringSetPreferencesKey("favorite_song_ids")
         val FAVORITES_ONLY_MODE = booleanPreferencesKey("favorites_only_mode")
+
+        val ACTIVE_BROWSE_COLLECTION_ID = stringPreferencesKey("active_browse_collection_id")
+        val ACTIVE_PLAYBACK_COLLECTION_ID = stringPreferencesKey("active_playback_collection_id")
+        val ECHO_TRACKING_ENABLED = booleanPreferencesKey("echo_tracking_enabled")
+        val ECHO_SHOW_SMART_COLLECTIONS = booleanPreferencesKey("echo_show_smart_collections")
+        val ECHO_HINT_DISMISSED = booleanPreferencesKey("echo_hint_dismissed")
+        val COLLECTIONS_HINT_DISMISSED = booleanPreferencesKey("collections_hint_dismissed")
     }
 
     val sourcePrefs: Flow<StoredSourcePrefs> = context.morphDataStore.data.map { prefs ->
@@ -76,7 +92,18 @@ class SettingsDataStore(private val context: Context) {
             lastPositionMs = prefs[Keys.LAST_POSITION_MS] ?: 0L,
             shuffleMode = shuffleMode,
             repeatMode = RepeatMode.entries.getOrElse(repeatOrdinal) { RepeatMode.OFF },
-            favoritesOnlyMode = prefs[Keys.FAVORITES_ONLY_MODE] ?: false
+            favoritesOnlyMode = prefs[Keys.FAVORITES_ONLY_MODE] ?: false,
+            activePlaybackCollectionId = prefs[Keys.ACTIVE_PLAYBACK_COLLECTION_ID],
+            activeBrowseCollectionId = prefs[Keys.ACTIVE_BROWSE_COLLECTION_ID]
+        )
+    }
+
+    val echoPrefs: Flow<StoredEchoPrefs> = context.morphDataStore.data.map { prefs ->
+        StoredEchoPrefs(
+            trackingEnabled = prefs[Keys.ECHO_TRACKING_ENABLED] ?: true,
+            showSmartCollections = prefs[Keys.ECHO_SHOW_SMART_COLLECTIONS] ?: false,
+            echoHintDismissed = prefs[Keys.ECHO_HINT_DISMISSED] ?: false,
+            collectionsHintDismissed = prefs[Keys.COLLECTIONS_HINT_DISMISSED] ?: false
         )
     }
 
@@ -159,6 +186,50 @@ class SettingsDataStore(private val context: Context) {
     suspend fun setFavoritesOnlyMode(enabled: Boolean) {
         context.morphDataStore.edit { prefs ->
             prefs[Keys.FAVORITES_ONLY_MODE] = enabled
+        }
+    }
+
+    suspend fun saveBrowseCollectionId(collectionId: String?) {
+        context.morphDataStore.edit { prefs ->
+            if (collectionId.isNullOrBlank()) {
+                prefs.remove(Keys.ACTIVE_BROWSE_COLLECTION_ID)
+            } else {
+                prefs[Keys.ACTIVE_BROWSE_COLLECTION_ID] = collectionId
+            }
+        }
+    }
+
+    suspend fun savePlaybackCollectionId(collectionId: String?) {
+        context.morphDataStore.edit { prefs ->
+            if (collectionId.isNullOrBlank()) {
+                prefs.remove(Keys.ACTIVE_PLAYBACK_COLLECTION_ID)
+            } else {
+                prefs[Keys.ACTIVE_PLAYBACK_COLLECTION_ID] = collectionId
+            }
+        }
+    }
+
+    suspend fun setEchoTrackingEnabled(enabled: Boolean) {
+        context.morphDataStore.edit { prefs ->
+            prefs[Keys.ECHO_TRACKING_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setShowSmartCollections(enabled: Boolean) {
+        context.morphDataStore.edit { prefs ->
+            prefs[Keys.ECHO_SHOW_SMART_COLLECTIONS] = enabled
+        }
+    }
+
+    suspend fun dismissEchoHint() {
+        context.morphDataStore.edit { prefs ->
+            prefs[Keys.ECHO_HINT_DISMISSED] = true
+        }
+    }
+
+    suspend fun dismissCollectionsHint() {
+        context.morphDataStore.edit { prefs ->
+            prefs[Keys.COLLECTIONS_HINT_DISMISSED] = true
         }
     }
 }

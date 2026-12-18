@@ -21,6 +21,8 @@ data class PlaybackState(
     val shuffleMode: ShuffleMode = ShuffleMode.OFF,
     val repeatMode: RepeatMode = RepeatMode.OFF,
     val favoritesOnlyMode: Boolean = false,
+    val activePlaybackCollectionId: String? = null,
+    val activePlaybackCollectionName: String? = null,
     val isConnected: Boolean = false
 ) {
     val shuffleEnabled: Boolean

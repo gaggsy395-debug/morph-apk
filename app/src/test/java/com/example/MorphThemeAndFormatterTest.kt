@@ -194,4 +194,93 @@ class MorphThemeAndFormatterTest {
             MagicShuffleEngine.pickNext(listOf(solo), solo, setOf(solo.id))
         )
     }
+
+    @Test
+    fun `echo qualified play threshold uses 30s or half duration with 30s unknown fallback`() {
+        val calc = com.example.data.echo.EchoTimeCalculator
+        assertEquals(30_000L, calc.qualifiedThresholdMs(200_000L))
+        assertEquals(10_000L, calc.qualifiedThresholdMs(20_000L))
+        assertEquals(1_000L, calc.qualifiedThresholdMs(1_500L))
+        assertEquals(30_000L, calc.qualifiedThresholdMs(0L))
+
+        assertTrue(calc.isQualifiedPlay(30_000L, 200_000L))
+        assertTrue(!calc.isQualifiedPlay(29_999L, 200_000L))
+        assertTrue(calc.isQualifiedPlay(10_000L, 20_000L))
+        assertTrue(!calc.isQualifiedPlay(9_999L, 20_000L))
+    }
+
+    @Test
+    fun `echo splits listening segment accurately across local midnight preserving exact sum`() {
+        val calc = com.example.data.echo.EchoTimeCalculator
+        val utc = java.time.ZoneId.of("UTC")
+        // 2026-12-18 23:55:00 UTC + 12 minutes => 5 min on Dec 18, 7 min on Dec 19
+        val startMs = java.time.ZonedDateTime.of(2026, 12, 18, 23, 55, 0, 0, utc)
+            .toInstant()
+            .toEpochMilli()
+        val totalMs = 12 * 60_000L
+        val slices = calc.splitSegmentByMidnight(startMs, totalMs, utc)
+
+        assertEquals(2, slices.size)
+        assertEquals(5 * 60_000L, slices[0].activeListeningMs)
+        assertEquals(7 * 60_000L, slices[1].activeListeningMs)
+        assertEquals(totalMs, slices.sumOf { it.activeListeningMs })
+        assertEquals("UTC", slices[0].timeZoneId)
+    }
+
+    @Test
+    fun `echo artist normalization preserves punctuation and collapses whitespace`() {
+        val calc = com.example.data.echo.EchoTimeCalculator
+        assertEquals("ac/dc", calc.normalizeArtistKey("  AC/DC  "))
+        assertEquals("simon & garfunkel", calc.normalizeArtistKey("Simon   &  Garfunkel"))
+        assertEquals("AC/DC", calc.displayArtistName("  AC/DC  "))
+        assertEquals("unknown", calc.normalizeArtistKey("   "))
+        assertEquals("unknown", calc.normalizeArtistKey("Unknown Artist"))
+        assertEquals("Unknown Artist", calc.displayArtistName("   "))
+    }
+
+    @Test
+    fun `echo computes listening streaks and formats human durations`() {
+        val calc = com.example.data.echo.EchoTimeCalculator
+        val today = java.time.LocalDate.of(2026, 12, 18)
+        val dates = setOf(
+            today.minusDays(6),
+            today.minusDays(5),
+            today.minusDays(4),
+            today.minusDays(3), // 4-day historical run
+            today.minusDays(1),
+            today // 2-day current run
+        )
+        val (current, longest) = calc.computeStreaks(dates, today)
+        assertEquals(2, current)
+        assertEquals(4, longest)
+
+        // Gap of 2 days breaks current streak
+        val (brokenCurrent, brokenLongest) = calc.computeStreaks(setOf(today.minusDays(3), today.minusDays(2)), today)
+        assertEquals(0, brokenCurrent)
+        assertEquals(2, brokenLongest)
+
+        assertEquals("45s", calc.formatDurationHuman(45_000L))
+        assertEquals("3m", calc.formatDurationHuman(180_000L))
+        assertEquals("2h", calc.formatDurationHuman(7_200_000L))
+        assertEquals("1h 15m", calc.formatDurationHuman(4_500_000L))
+    }
+
+    @Test
+    fun `echo period bounds cover expected calendar ranges`() {
+        val calc = com.example.data.echo.EchoTimeCalculator
+        val utc = java.time.ZoneId.of("UTC")
+        val now = java.time.ZonedDateTime.of(2026, 12, 18, 15, 30, 0, 0, utc)
+            .toInstant()
+            .toEpochMilli()
+
+        val (todayStart, todayEnd) = calc.periodBounds(com.example.domain.models.EchoPeriod.TODAY, now, utc)
+        assertEquals(24 * 3_600_000L, todayEnd - todayStart)
+
+        val (weekStart, weekEnd) = calc.periodBounds(com.example.domain.models.EchoPeriod.LAST_7_DAYS, now, utc)
+        assertEquals(7 * 24 * 3_600_000L, weekEnd - weekStart)
+
+        val (allStart, _) = calc.periodBounds(com.example.domain.models.EchoPeriod.ALL_TIME, now, utc)
+        assertEquals(0L, allStart)
+    }
 }
+
