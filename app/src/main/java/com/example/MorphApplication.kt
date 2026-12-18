@@ -1,6 +1,7 @@
 package com.example
 
 import android.app.Application
+import com.example.data.ai.AiPlaylistRepository
 import com.example.data.artwork.ArtworkManager
 import com.example.data.collections.CollectionRepository
 import com.example.data.echo.EchoRepository
@@ -34,6 +35,9 @@ class MorphApplication : Application() {
     lateinit var echoRepository: EchoRepository
         private set
 
+    lateinit var aiPlaylistRepository: AiPlaylistRepository
+        private set
+
     lateinit var playbackController: MorphPlaybackController
         private set
 
@@ -64,6 +68,7 @@ class MorphApplication : Application() {
             echoDao = database.echoDao(),
             songDao = database.songDao()
         )
+        aiPlaylistRepository = AiPlaylistRepository()
         playbackController = MorphPlaybackController(this, settingsDataStore)
     }
 }

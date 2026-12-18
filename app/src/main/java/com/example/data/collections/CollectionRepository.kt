@@ -134,4 +134,59 @@ class CollectionRepository(
 
     fun observeCollectionNamesForTrack(trackId: String): Flow<List<String>> =
         collectionDao.observeCollectionIdsForTrack(trackId)
+
+    data class GenreMergeSummary(
+        val createdIds: List<String>,
+        val updatedIds: List<String>,
+        val addedTrackCount: Int
+    )
+
+    suspend fun mergeGenreBuckets(
+        genreBuckets: Map<String, List<String>>
+    ): GenreMergeSummary = withContext(Dispatchers.IO) {
+        val entities = collectionDao.getCollectionsSnapshot()
+        val snapshots = entities.map { entity ->
+            val refs = collectionDao.getCrossRefsForCollection(entity.collectionId)
+            MusicCollection(
+                id = entity.collectionId,
+                name = entity.name,
+                createdAt = entity.createdAt,
+                updatedAt = entity.updatedAt,
+                coverReference = entity.coverReference,
+                sortOrder = entity.sortOrder,
+                orderedTrackIds = refs.map { it.trackId }
+            )
+        }
+        val ops = com.example.data.ai.AiPlaylistPlanner.planGenreCollectionMerge(genreBuckets, snapshots)
+        val createdIds = mutableListOf<String>()
+        val updatedIds = mutableListOf<String>()
+        var addedTrackCount = 0
+        val now = System.currentTimeMillis()
+
+        for (op in ops) {
+            if (op.newTrackIdsToAdd.isEmpty()) continue
+            if (op.existingCollectionId != null) {
+                collectionDao.addTracksToCollection(op.existingCollectionId, op.newTrackIdsToAdd, now)
+                updatedIds.add(op.existingCollectionId)
+                addedTrackCount += op.newTrackIdsToAdd.size
+            } else {
+                val id = UUID.randomUUID().toString()
+                val sortOrder = collectionDao.getNextCollectionSortOrder()
+                collectionDao.upsertCollection(
+                    CollectionEntity(
+                        collectionId = id,
+                        name = op.collectionName.take(60),
+                        createdAt = now,
+                        updatedAt = now,
+                        coverReference = null,
+                        sortOrder = sortOrder
+                    )
+                )
+                collectionDao.addTracksToCollection(id, op.newTrackIdsToAdd, now)
+                createdIds.add(id)
+                addedTrackCount += op.newTrackIdsToAdd.size
+            }
+        }
+        GenreMergeSummary(createdIds, updatedIds, addedTrackCount)
+    }
 }

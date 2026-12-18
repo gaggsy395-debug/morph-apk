@@ -82,6 +82,7 @@ import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.core.design.MorphFonts
+import com.example.data.ai.AiPlaylistState
 import com.example.data.echo.EchoTimeCalculator
 import com.example.domain.models.BrowsingSource
 import com.example.domain.models.MusicCollection
@@ -115,6 +116,12 @@ fun CollectionsOverlay(
     onAddSongsToCollection: (MusicCollection) -> Unit,
     onRemoveSongFromCollection: (String, String) -> Unit,
     onReorderCollectionTracks: (String, List<String>) -> Unit,
+    aiPlaylistState: AiPlaylistState = AiPlaylistState.Idle,
+    onAiSortByGenre: () -> Unit = {},
+    onAiOpenMoodPlaylist: () -> Unit = {},
+    onAiCancel: () -> Unit = {},
+    onAiRetry: () -> Unit = {},
+    onAiDismissStatus: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     if (visible) {
@@ -243,7 +250,13 @@ fun CollectionsOverlay(
                                 onOpenEditor = { col -> onOpenCollectionEditor(col.id) },
                                 onRename = onRenameCollection,
                                 onDelete = onDeleteCollection,
-                                onCreateCollection = onCreateCollection
+                                onCreateCollection = onCreateCollection,
+                                aiPlaylistState = aiPlaylistState,
+                                onAiSortByGenre = onAiSortByGenre,
+                                onAiOpenMoodPlaylist = onAiOpenMoodPlaylist,
+                                onAiCancel = onAiCancel,
+                                onAiRetry = onAiRetry,
+                                onAiDismissStatus = onAiDismissStatus
                             )
                         }
                     }
@@ -271,7 +284,13 @@ private fun CollectionSwitcherContent(
     onOpenEditor: (MusicCollection) -> Unit,
     onRename: (MusicCollection) -> Unit,
     onDelete: (MusicCollection) -> Unit,
-    onCreateCollection: () -> Unit
+    onCreateCollection: () -> Unit,
+    aiPlaylistState: AiPlaylistState,
+    onAiSortByGenre: () -> Unit,
+    onAiOpenMoodPlaylist: () -> Unit,
+    onAiCancel: () -> Unit,
+    onAiRetry: () -> Unit,
+    onAiDismissStatus: () -> Unit
 ) {
     val colors = theme.colors
     val allDuration = remember(allLibrarySongs) { allLibrarySongs.sumOf { it.durationMs.coerceAtLeast(0L) } }
@@ -549,6 +568,20 @@ private fun CollectionSwitcherContent(
                         color = colors.activeAccentColor
                     )
                 }
+            }
+
+            // Quiet on-demand AI organization tools inside Collections overlay only
+            item(key = "ai_organize_section") {
+                AiOrganizeSection(
+                    hasLibrarySongs = allLibrarySongs.isNotEmpty(),
+                    aiState = aiPlaylistState,
+                    theme = theme,
+                    onSortByGenre = onAiSortByGenre,
+                    onOpenMoodPlaylist = onAiOpenMoodPlaylist,
+                    onCancel = onAiCancel,
+                    onRetry = onAiRetry,
+                    onDismissStatus = onAiDismissStatus
+                )
             }
         }
     }
