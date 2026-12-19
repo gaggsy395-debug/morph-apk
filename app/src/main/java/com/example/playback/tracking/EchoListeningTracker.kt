@@ -1,6 +1,7 @@
 package com.example.playback.tracking
 
 import android.os.SystemClock
+import android.util.Log
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
@@ -10,6 +11,7 @@ import com.example.data.local.EchoDao
 import com.example.data.local.ListeningSegmentEntity
 import com.example.data.local.ListeningSessionEntity
 import com.example.data.settings.SettingsDataStore
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -19,6 +21,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.ZoneId
 import java.util.UUID
 
@@ -28,6 +32,12 @@ import java.util.UUID
  * Uses [SystemClock.elapsedRealtime] exclusively for active playback duration so
  * paused time, buffering, seeking, and device clock changes never inflate totals.
  * Periodic checkpoints run every 12 seconds ONLY while the player is actively playing.
+ *
+ * Threading model:
+ * - All player callbacks, checkpoint ticks, and mutations to [activeSession] execute
+ *   exclusively on [Dispatchers.Main.immediate] to match ExoPlayer's application looper.
+ * - Immutable snapshots are persisted on [Dispatchers.IO] behind a [Mutex] with error
+ *   handling so database failures never crash playback.
  */
 class EchoListeningTracker(
     private val player: Player,
@@ -35,23 +45,33 @@ class EchoListeningTracker(
     private val settingsDataStore: SettingsDataStore
 ) {
     companion object {
+        private const val TAG = "EchoListeningTracker"
         const val EXTRA_COLLECTION_ID = "morph_collection_id"
         const val EXTRA_COLLECTION_NAME = "morph_collection_name"
         const val EXTRA_TRACK_DURATION_MS = "morph_track_duration_ms"
         private const val CHECKPOINT_INTERVAL_MS = 12_000L
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e(TAG, "Unhandled Echo tracking coroutine error", throwable)
+    }
+    private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + exceptionHandler)
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
+    private val dbWriteMutex = Mutex()
     private var checkpointJob: Job? = null
 
     @Volatile
     private var trackingEnabled: Boolean = true
+
+    @Volatile
+    private var isReleased: Boolean = false
 
     private var activeSession: MutableSession? = null
     private var currentSpeed: Float = 1f
 
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isReleased) return
             if (isPlaying) {
                 startOrResumeActiveSlice()
             } else {
@@ -66,6 +86,7 @@ class EchoListeningTracker(
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (isReleased) return
             when (playbackState) {
                 Player.STATE_BUFFERING -> pauseActiveSlice("BUFFERING")
                 Player.STATE_ENDED -> finalizeCurrentSession("COMPLETED")
@@ -75,6 +96,7 @@ class EchoListeningTracker(
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (isReleased) return
             val termReason = when (reason) {
                 Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT -> "REPEAT"
                 Player.MEDIA_ITEM_TRANSITION_REASON_AUTO -> "AUTO_NEXT"
@@ -92,6 +114,7 @@ class EchoListeningTracker(
             newPosition: Player.PositionInfo,
             reason: Int
         ) {
+            if (isReleased) return
             val session = activeSession ?: return
             if (reason == Player.DISCONTINUITY_REASON_SEEK) {
                 // Capture elapsed time strictly before the seek jump; never count skipped media!
@@ -121,33 +144,40 @@ class EchoListeningTracker(
         }
 
         override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
+            if (isReleased) return
             val session = activeSession
             if (session != null && session.sliceStartElapsedMs != null) {
                 commitSliceDelta(session)
                 session.sliceStartElapsedMs = SystemClock.elapsedRealtime()
                 session.sliceStartWallMs = System.currentTimeMillis()
             }
-            currentSpeed = playbackParameters.speed.coerceIn(0.25f, 4.0f)
+            currentSpeed = playbackParameters.speed.takeIf { it.isFinite() }?.coerceIn(0.25f, 4.0f) ?: 1f
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            if (isReleased) return
             finalizeCurrentSession("ERROR")
         }
     }
 
     init {
-        currentSpeed = player.playbackParameters.speed.coerceIn(0.25f, 4.0f)
-        scope.launch {
-            settingsDataStore.echoPrefs
-                .map { it.trackingEnabled }
-                .distinctUntilChanged()
-                .collect { enabled ->
-                    val changedToDisabled = trackingEnabled && !enabled
-                    trackingEnabled = enabled
-                    if (changedToDisabled) {
-                        finalizeCurrentSession("TRACKING_DISABLED")
+        currentSpeed = player.playbackParameters.speed.takeIf { it.isFinite() }?.coerceIn(0.25f, 4.0f) ?: 1f
+        mainScope.launch {
+            try {
+                settingsDataStore.echoPrefs
+                    .map { it.trackingEnabled }
+                    .distinctUntilChanged()
+                    .collect { enabled ->
+                        if (isReleased) return@collect
+                        val changedToDisabled = trackingEnabled && !enabled
+                        trackingEnabled = enabled
+                        if (changedToDisabled) {
+                            finalizeCurrentSession("TRACKING_DISABLED")
+                        }
                     }
-                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed observing echoPrefs", e)
+            }
         }
         player.addListener(listener)
     }
@@ -286,18 +316,24 @@ class EchoListeningTracker(
             terminationReason = session.terminationReason
         )
         val segmentCopy = session.segments.toList()
-        scope.launch {
-            echoDao.saveSessionSnapshot(entity, segmentCopy)
+        ioScope.launch {
+            dbWriteMutex.withLock {
+                try {
+                    echoDao.saveSessionSnapshot(entity, segmentCopy)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed saving Echo listening snapshot", e)
+                }
+            }
         }
     }
 
     private fun ensureCheckpointLoop() {
-        if (checkpointJob?.isActive == true) return
-        checkpointJob = scope.launch {
-            while (true) {
+        if (isReleased || checkpointJob?.isActive == true) return
+        checkpointJob = mainScope.launch {
+            while (!isReleased) {
                 delay(CHECKPOINT_INTERVAL_MS)
                 val session = activeSession ?: break
-                if (session.sliceStartElapsedMs == null || !trackingEnabled) break
+                if (isReleased || session.sliceStartElapsedMs == null || !trackingEnabled) break
                 commitSliceDelta(session)
                 session.sliceStartElapsedMs = SystemClock.elapsedRealtime()
                 session.sliceStartWallMs = System.currentTimeMillis()
@@ -312,9 +348,13 @@ class EchoListeningTracker(
     }
 
     fun release() {
+        if (isReleased) return
+        isReleased = true
         player.removeListener(listener)
         stopCheckpointLoop()
         val session = activeSession
+        activeSession = null
+        mainScope.cancel()
         if (session != null) {
             if (session.sliceStartElapsedMs != null) {
                 commitSliceDelta(session)
@@ -341,17 +381,21 @@ class EchoListeningTracker(
                     terminationReason = session.terminationReason
                 )
                 val segmentCopy = session.segments.toList()
-                // Fire best-effort transactional snapshot before shutting down scope
-                val job = scope.launch {
-                    echoDao.saveSessionSnapshot(entity, segmentCopy)
+                // Fire best-effort transactional snapshot before shutting down IO scope
+                val job = ioScope.launch {
+                    dbWriteMutex.withLock {
+                        try {
+                            echoDao.saveSessionSnapshot(entity, segmentCopy)
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Failed saving final Echo snapshot on release", e)
+                        }
+                    }
                 }
-                job.invokeOnCompletion { scope.cancel() }
-                activeSession = null
+                job.invokeOnCompletion { ioScope.cancel() }
                 return
             }
         }
-        activeSession = null
-        scope.cancel()
+        ioScope.cancel()
     }
 
     private class MutableSession(

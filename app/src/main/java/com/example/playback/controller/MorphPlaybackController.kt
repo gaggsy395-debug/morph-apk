@@ -5,7 +5,9 @@ import android.content.Context
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
+import android.util.Log
 import androidx.core.content.ContextCompat
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -22,6 +24,7 @@ import com.example.playback.service.MorphPlaybackService
 import com.example.playback.tracking.EchoListeningTracker
 import com.example.playback.visualizer.AudioSpectrumBus
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -39,7 +42,10 @@ class MorphPlaybackController(
     private val context: Context,
     private val settingsDataStore: SettingsDataStore
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e("MorphPlaybackController", "Unhandled playback controller error", throwable)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + exceptionHandler)
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
@@ -420,10 +426,21 @@ class MorphPlaybackController(
         } else if (isPlayingNow && controller != null) {
             // Keep current song playing smoothly; replace only upcoming items with remaining collection tracks.
             val currentIdx = controller.currentMediaItemIndex
+            val itemCount = controller.mediaItemCount
+            if (currentIdx == C.INDEX_UNSET || currentIdx !in 0 until itemCount) {
+                rebuildQueue(
+                    library = updatedSongs,
+                    shuffleMode = _playbackState.value.shuffleMode,
+                    anchorSongId = updatedSongs.first().id,
+                    startPositionMs = 0L,
+                    autoPlay = isPlayingNow
+                )
+                return
+            }
             isApplyingQueueToPlayer = true
             try {
-                if (currentIdx + 1 < controller.mediaItemCount) {
-                    controller.removeMediaItems(currentIdx + 1, controller.mediaItemCount)
+                if (currentIdx + 1 < itemCount) {
+                    controller.removeMediaItems(currentIdx + 1, itemCount)
                 }
                 if (currentIdx > 0) {
                     controller.removeMediaItems(0, currentIdx)
@@ -491,9 +508,11 @@ class MorphPlaybackController(
             pendingMagicNextQueue.addFirst(song)
             isApplyingQueueToPlayer = true
             try {
-                val insertAt = (controller.currentMediaItemIndex + 1).coerceAtMost(controller.mediaItemCount)
-                if (insertAt < controller.mediaItemCount) {
-                    controller.removeMediaItems(insertAt, controller.mediaItemCount)
+                val itemCount = controller.mediaItemCount
+                val currentIdx = controller.currentMediaItemIndex
+                val insertAt = if (currentIdx in 0 until itemCount) (currentIdx + 1).coerceAtMost(itemCount) else itemCount
+                if (insertAt < itemCount) {
+                    controller.removeMediaItems(insertAt, itemCount)
                 }
                 controller.addMediaItem(insertAt, songToMediaItem(song))
             } finally {
@@ -503,8 +522,9 @@ class MorphPlaybackController(
             return
         }
 
+        val itemCount = controller.mediaItemCount
         val currentIdx = controller.currentMediaItemIndex
-        val insertIdx = (currentIdx + 1).coerceAtMost(controller.mediaItemCount)
+        val insertIdx = if (currentIdx in 0 until itemCount) (currentIdx + 1).coerceAtMost(itemCount) else itemCount
         isApplyingQueueToPlayer = true
         try {
             controller.addMediaItem(insertIdx, songToMediaItem(song))
@@ -638,13 +658,14 @@ class MorphPlaybackController(
                 val upcoming = pickNextMagicSong(orderedQueue, targetSong)
                 magicUpcomingSong = upcoming
 
-                if (!forceRestartTrack && playingId != null && targetSong?.id == playingId && controller.mediaItemCount > 0) {
-                    val currentIdx = controller.currentMediaItemIndex
-                    if (currentIdx + 1 < controller.mediaItemCount) {
-                        controller.removeMediaItems(currentIdx + 1, controller.mediaItemCount)
+                val currentIdxMagic = controller.currentMediaItemIndex
+                val itemCountMagic = controller.mediaItemCount
+                if (!forceRestartTrack && playingId != null && targetSong?.id == playingId && currentIdxMagic in 0 until itemCountMagic) {
+                    if (currentIdxMagic + 1 < itemCountMagic) {
+                        controller.removeMediaItems(currentIdxMagic + 1, itemCountMagic)
                     }
-                    if (currentIdx > 0) {
-                        controller.removeMediaItems(0, currentIdx)
+                    if (currentIdxMagic > 0) {
+                        controller.removeMediaItems(0, currentIdxMagic)
                     }
                     upcoming?.let { controller.addMediaItem(songToMediaItem(it)) }
                     if (wasPlaying || autoPlay) controller.play()
@@ -657,13 +678,14 @@ class MorphPlaybackController(
             } else {
                 resetMagicTracking()
                 val mediaItems = orderedQueue.map { songToMediaItem(it) }
-                if (!forceRestartTrack && playingId != null && targetSong?.id == playingId && controller.mediaItemCount > 0) {
-                    val currentIdx = controller.currentMediaItemIndex
-                    if (currentIdx + 1 < controller.mediaItemCount) {
-                        controller.removeMediaItems(currentIdx + 1, controller.mediaItemCount)
+                val currentIdxNormal = controller.currentMediaItemIndex
+                val itemCountNormal = controller.mediaItemCount
+                if (!forceRestartTrack && playingId != null && targetSong?.id == playingId && currentIdxNormal in 0 until itemCountNormal) {
+                    if (currentIdxNormal + 1 < itemCountNormal) {
+                        controller.removeMediaItems(currentIdxNormal + 1, itemCountNormal)
                     }
-                    if (currentIdx > 0) {
-                        controller.removeMediaItems(0, currentIdx)
+                    if (currentIdxNormal > 0) {
+                        controller.removeMediaItems(0, currentIdxNormal)
                     }
                     if (targetIndex > 0) {
                         controller.addMediaItems(0, mediaItems.subList(0, targetIndex))
@@ -767,7 +789,12 @@ class MorphPlaybackController(
 
         if (_playbackState.value.shuffleMode == ShuffleMode.MAGIC_SHUFFLE) {
             if (controller.hasNextMediaItem()) {
-                val nextMediaId = controller.getMediaItemAt(controller.currentMediaItemIndex + 1).mediaId
+                val nextIndex = controller.currentMediaItemIndex + 1
+                val nextMediaId = if (nextIndex in 0 until controller.mediaItemCount) {
+                    controller.getMediaItemAt(nextIndex).mediaId
+                } else {
+                    null
+                }
                 controller.seekToNextMediaItem()
                 controller.play()
                 handleMagicTransitionIfNeeded(nextMediaId)
@@ -928,13 +955,16 @@ class MorphPlaybackController(
         isApplyingQueueToPlayer = true
         try {
             val currentIdx = controller.currentMediaItemIndex
-            if (currentIdx + 1 < controller.mediaItemCount) {
-                controller.removeMediaItems(currentIdx + 1, controller.mediaItemCount)
+            val itemCount = controller.mediaItemCount
+            if (currentIdx in 0 until itemCount) {
+                if (currentIdx + 1 < itemCount) {
+                    controller.removeMediaItems(currentIdx + 1, itemCount)
+                }
+                if (currentIdx > 0) {
+                    controller.removeMediaItems(0, currentIdx)
+                }
+                afterNext?.let { controller.addMediaItem(songToMediaItem(it)) }
             }
-            if (currentIdx > 0) {
-                controller.removeMediaItems(0, currentIdx)
-            }
-            afterNext?.let { controller.addMediaItem(songToMediaItem(it)) }
         } finally {
             isApplyingQueueToPlayer = false
         }
@@ -1022,20 +1052,26 @@ class MorphPlaybackController(
         progressJob = scope.launch {
             while (true) {
                 val controller = mediaController
-                if (controller != null && controller.isPlaying) {
-                    val rawDuration = controller.duration
-                    val songDur = _playbackState.value.currentSong?.durationMs ?: 0L
-                    val dur = if (rawDuration > 0L) rawDuration else songDur
-                    _playbackState.update {
-                        it.copy(
-                            positionMs = controller.currentPosition.coerceAtLeast(0L),
-                            durationMs = dur.coerceAtLeast(0L)
-                        )
-                    }
-                    val now = SystemClock.elapsedRealtime()
-                    if (now - lastPeriodicPersistElapsedMs >= 2000L) {
-                        lastPeriodicPersistElapsedMs = now
-                        persistCurrentState()
+                if (controller != null) {
+                    try {
+                        if (controller.isPlaying) {
+                            val rawDuration = controller.duration
+                            val songDur = _playbackState.value.currentSong?.durationMs ?: 0L
+                            val dur = if (rawDuration > 0L) rawDuration else songDur
+                            _playbackState.update {
+                                it.copy(
+                                    positionMs = controller.currentPosition.coerceAtLeast(0L),
+                                    durationMs = dur.coerceAtLeast(0L)
+                                )
+                            }
+                            val now = SystemClock.elapsedRealtime()
+                            if (now - lastPeriodicPersistElapsedMs >= 2000L) {
+                                lastPeriodicPersistElapsedMs = now
+                                persistCurrentState()
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.w("MorphPlaybackController", "Progress loop skipped due to controller state", e)
                     }
                 }
                 delay(120L)
@@ -1093,12 +1129,16 @@ class MorphPlaybackController(
         lastPersistedRepeatMode = state.repeatMode
 
         scope.launch(Dispatchers.IO) {
-            settingsDataStore.savePlaybackState(
-                songId = songId,
-                positionMs = posMs,
-                shuffleMode = state.shuffleMode,
-                repeatMode = state.repeatMode
-            )
+            try {
+                settingsDataStore.savePlaybackState(
+                    songId = songId,
+                    positionMs = posMs,
+                    shuffleMode = state.shuffleMode,
+                    repeatMode = state.repeatMode
+                )
+            } catch (e: Exception) {
+                Log.w("MorphPlaybackController", "Failed persisting playback state", e)
+            }
         }
     }
 
@@ -1112,7 +1152,11 @@ class MorphPlaybackController(
     }
 
     private fun songToMediaItem(song: Song): MediaItem {
-        val artworkUri = song.artworkPath?.let { Uri.fromFile(File(it)) }
+        val artworkUri = song.artworkPath
+            ?.takeIf { it.isNotBlank() }
+            ?.let { File(it) }
+            ?.takeIf { it.exists() }
+            ?.let { Uri.fromFile(it) }
         val extras = Bundle().apply {
             putLong(EchoListeningTracker.EXTRA_TRACK_DURATION_MS, song.durationMs)
             activePlaybackCollectionId?.let { putString(EchoListeningTracker.EXTRA_COLLECTION_ID, it) }

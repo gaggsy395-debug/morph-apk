@@ -271,7 +271,7 @@ fun CoverFlowCarousel(
                 }
         ) {
             visibleIndices.forEach { index ->
-                val song = songs[index]
+                val song = songs.getOrNull(index) ?: return@forEach
                 key(song.id) {
                     val pos = continuousPos.value
                     val distance = index - pos

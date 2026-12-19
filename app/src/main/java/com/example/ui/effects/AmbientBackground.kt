@@ -164,6 +164,7 @@ fun AmbientBackground(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
+            if (w <= 1f || h <= 1f || !w.isFinite() || !h.isFinite()) return@Canvas
 
             val isLightBase = deepColor == colors.deepBackgroundColor && colors.deepBackground == 0xFFD9E3EF
 

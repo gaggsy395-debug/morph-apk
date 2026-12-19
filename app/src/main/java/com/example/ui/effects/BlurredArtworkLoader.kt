@@ -33,26 +33,38 @@ object BlurredArtworkCache {
         cache.get(cacheKey)?.let { return it }
 
         return withContext(Dispatchers.IO) {
-            val file = File(artworkPath)
-            if (!file.exists()) return@withContext null
+            try {
+                val file = File(artworkPath)
+                if (!file.exists()) return@withContext null
 
-            val sampled = decodeSmallBitmap(file.absolutePath, targetMaxDim = 136) ?: return@withContext null
-            val working = sampled.copy(Bitmap.Config.ARGB_8888, true)
-            if (working !== sampled) {
-                sampled.recycle()
+                val sampled = decodeSmallBitmap(file.absolutePath, targetMaxDim = 136) ?: return@withContext null
+                val copied = sampled.copy(Bitmap.Config.ARGB_8888, true)
+                val working = if (copied != null) {
+                    if (copied !== sampled) {
+                        sampled.recycle()
+                    }
+                    copied
+                } else {
+                    sampled
+                }
+
+                if (radius >= 1 && working.isMutable) {
+                    // 3 passes of box blur approximate a smooth Gaussian blur with no edge dark seams
+                    val passRadius = (radius * 0.72f).roundToInt().coerceAtLeast(1)
+                    fastBoxBlur(working, passRadius)
+                    fastBoxBlur(working, passRadius)
+                    fastBoxBlur(working, (passRadius * 0.75f).roundToInt().coerceAtLeast(1))
+                }
+
+                val imageBitmap = working.asImageBitmap()
+                cache.put(cacheKey, imageBitmap)
+                imageBitmap
+            } catch (_: OutOfMemoryError) {
+                cache.evictAll()
+                null
+            } catch (_: Exception) {
+                null
             }
-
-            if (radius >= 1) {
-                // 3 passes of box blur approximate a smooth Gaussian blur with no edge dark seams
-                val passRadius = (radius * 0.72f).roundToInt().coerceAtLeast(1)
-                fastBoxBlur(working, passRadius)
-                fastBoxBlur(working, passRadius)
-                fastBoxBlur(working, (passRadius * 0.75f).roundToInt().coerceAtLeast(1))
-            }
-
-            val imageBitmap = working.asImageBitmap()
-            cache.put(cacheKey, imageBitmap)
-            imageBitmap
         }
     }
 

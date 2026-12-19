@@ -52,9 +52,12 @@ fun AudioVisualizer(
     ) {
         val w = size.width
         val h = size.height
+        if (w <= 0f || h <= 0f || !w.isFinite() || !h.isFinite()) return@Canvas
         val centerY = h / 2f
 
-        val activeSignal = isPlaying && !reducedMotion && frame.isActive
+        val hasSpectrum = frame.bands.isNotEmpty() && frame.waveform.isNotEmpty()
+        val safeRms = if (frame.rms.isFinite()) frame.rms.coerceIn(0f, 1f) else 0f
+        val activeSignal = isPlaying && !reducedMotion && frame.isActive && hasSpectrum
         val barColor = if (isPlaying) accent.copy(alpha = 0.88f) else idleColor
 
         when (style) {
@@ -73,15 +76,18 @@ fun AudioVisualizer(
                     val targetMod = if (activeSignal) {
                         val bandIdx = (i * frame.bands.size / count).coerceIn(0, frame.bands.lastIndex)
                         val waveIdx = (i * frame.waveform.size / count).coerceIn(0, frame.waveform.lastIndex)
-                        val energy = (frame.bands[bandIdx] * 0.55f + kotlin.math.abs(frame.waveform[waveIdx]) * 0.45f + frame.rms * 0.30f) * sensitivity
-                        (env * (0.44f + energy.coerceIn(0f, 0.68f))).coerceIn(0.14f, 0.96f)
+                        val bandVal = frame.bands[bandIdx].let { if (it.isFinite()) it else 0f }
+                        val waveVal = kotlin.math.abs(frame.waveform[waveIdx].let { if (it.isFinite()) it else 0f })
+                        val energy = (bandVal * 0.55f + waveVal * 0.45f + safeRms * 0.30f) * sensitivity
+                        val safeEnergy = if (energy.isFinite()) energy.coerceIn(0f, 0.68f) else 0f
+                        (env * (0.44f + safeEnergy)).coerceIn(0.14f, 0.96f)
                     } else {
                         val rest = env * 0.46f
                         val gentle = env * 0.66f
                         (rest + (gentle - rest) * playActivity).coerceIn(0.14f, 0.90f)
                     }
-                    val prev = smoothedBars[i]
-                    val next = prev + (targetMod - prev) * 0.36f
+                    val prev = smoothedBars[i].let { if (it.isFinite()) it else 0.25f }
+                    val next = (prev + (targetMod - prev) * 0.36f).coerceIn(0.12f, 1f)
                     smoothedBars[i] = next
                     val barH = (h * next).coerceAtLeast(barW)
                     val x = i * (barW + gap)
@@ -99,14 +105,15 @@ fun AudioVisualizer(
                 val barW = 2.2.dp.toPx()
                 val gap = (w - count * barW) / (count - 1).coerceAtLeast(1)
                 for (i in 0 until count) {
-                    val bandIdx = (i * frame.bands.size / count).coerceIn(0, frame.bands.lastIndex)
                     val targetLevel = if (activeSignal) {
-                        (frame.bands[bandIdx] * sensitivity * 0.92f).coerceIn(0.12f, 0.96f)
+                        val bandIdx = (i * frame.bands.size / count).coerceIn(0, frame.bands.lastIndex)
+                        val bandVal = frame.bands[bandIdx].let { if (it.isFinite()) it else 0f }
+                        (bandVal * sensitivity * 0.92f).let { if (it.isFinite()) it.coerceIn(0.12f, 0.96f) else 0.12f }
                     } else {
                         0.10f + 0.14f * playActivity
                     }
-                    val prev = smoothedBars[i]
-                    val next = prev + (targetLevel - prev) * 0.38f
+                    val prev = smoothedBars[i].let { if (it.isFinite()) it else 0.25f }
+                    val next = (prev + (targetLevel - prev) * 0.38f).coerceIn(0.08f, 1f)
                     smoothedBars[i] = next
                     val barH = (h * next).coerceAtLeast(2.3.dp.toPx())
                     val x = i * (barW + gap)
@@ -125,7 +132,8 @@ fun AudioVisualizer(
                 val count = pts.size.coerceAtLeast(2)
                 for (i in 0 until count) {
                     val x = w * (i / (count - 1f))
-                    val amp = if (activeSignal) (pts[i] * sensitivity).coerceIn(-1f, 1f) else 0f
+                    val raw = pts.getOrElse(i) { 0f }.let { if (it.isFinite()) it else 0f }
+                    val amp = if (activeSignal) (raw * sensitivity).let { if (it.isFinite()) it.coerceIn(-1f, 1f) else 0f } else 0f
                     val y = centerY + amp * (h * 0.44f)
                     if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
                 }
@@ -138,7 +146,8 @@ fun AudioVisualizer(
 
             VisualizerStyle.MINIMAL_PULSE -> {
                 val radius = if (activeSignal) {
-                    (h * 0.16f + frame.rms * sensitivity * h * 0.28f).coerceIn(3.dp.toPx(), h * 0.45f)
+                    val scaled = h * 0.16f + safeRms * sensitivity * h * 0.28f
+                    if (scaled.isFinite()) scaled.coerceIn(3.dp.toPx(), (h * 0.45f).coerceAtLeast(3.dp.toPx())) else h * 0.20f
                 } else {
                     h * 0.20f
                 }
@@ -161,9 +170,12 @@ fun AudioVisualizer(
                 val count = 12
                 for (i in 0 until count) {
                     val angle = (2.0 * PI * i / count).toFloat()
-                    val bandIdx = (i * frame.bands.size / count).coerceIn(0, frame.bands.lastIndex)
                     val len = if (activeSignal) {
-                        (frame.bands[bandIdx] * sensitivity * h * 0.24f).coerceIn(2.dp.toPx(), h * 0.25f)
+                        val bandIdx = (i * frame.bands.size / count).coerceIn(0, frame.bands.lastIndex)
+                        val bandVal = frame.bands[bandIdx].let { if (it.isFinite()) it else 0f }
+                        val rawLen = bandVal * sensitivity * h * 0.24f
+                        val maxLen = (h * 0.25f).coerceAtLeast(2.dp.toPx())
+                        if (rawLen.isFinite()) rawLen.coerceIn(2.dp.toPx(), maxLen) else 2.dp.toPx()
                     } else {
                         2.dp.toPx()
                     }

@@ -5,9 +5,6 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.MorphApplication
-import com.example.data.ai.AiPlaylistPlanner
-import com.example.data.ai.AiPlaylistState
-import com.example.data.ai.AiRetryAction
 import com.example.data.settings.StoredEchoPrefs
 import com.example.domain.models.BrowsingSource
 import com.example.domain.models.EchoPeriod
@@ -21,7 +18,6 @@ import com.example.domain.models.SmartCollection
 import com.example.domain.models.Song
 import com.example.domain.models.ThemeConfig
 import com.example.ui.overlays.EditableLayoutElement
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,7 +48,6 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
     private val settingsDataStore = app.settingsDataStore
     private val collectionRepository = app.collectionRepository
     private val echoRepository = app.echoRepository
-    private val aiPlaylistRepository = app.aiPlaylistRepository
     private val playbackController = app.playbackController
 
     val activeTheme: StateFlow<ThemeConfig> = themeRepository.activeTheme
@@ -168,18 +163,6 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _playbackModeCue = MutableStateFlow<String?>(null)
     val playbackModeCue: StateFlow<String?> = _playbackModeCue.asStateFlow()
-
-    // AI Playlist Organization (Firebase AI Logic — metadata only, on demand)
-    private val _aiPlaylistState = MutableStateFlow<AiPlaylistState>(AiPlaylistState.Idle)
-    val aiPlaylistState: StateFlow<AiPlaylistState> = _aiPlaylistState.asStateFlow()
-
-    private val _isMoodDialogOpen = MutableStateFlow(false)
-    val isMoodDialogOpen: StateFlow<Boolean> = _isMoodDialogOpen.asStateFlow()
-
-    private val _moodDialogError = MutableStateFlow<String?>(null)
-    val moodDialogError: StateFlow<String?> = _moodDialogError.asStateFlow()
-
-    private var activeAiJob: Job? = null
 
     private val _isSearchOpen = MutableStateFlow(false)
     val isSearchOpen: StateFlow<Boolean> = _isSearchOpen.asStateFlow()
@@ -823,177 +806,6 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
             val colName = collections.value.firstOrNull { it.id == collectionId }?.name ?: "collection"
             showPlaybackCue(if (shouldBeMember) "Added to $colName" else "Removed from $colName")
         }
-    }
-
-    // ---- AI Genre Sorting & Mood Playlist Actions ----
-
-    fun startAiGenreSort() {
-        val songs = allLibrarySongs.value
-        if (songs.isEmpty()) {
-            _aiPlaylistState.value = AiPlaylistState.Error(
-                message = "Add a music folder first to sort songs by genre.",
-                retryAction = AiRetryAction.SortByGenre
-            )
-            return
-        }
-        activeAiJob?.cancel()
-        val totalTracks = songs.size
-        val totalBatches = ((totalTracks + AiPlaylistPlanner.GENRE_BATCH_SIZE - 1) / AiPlaylistPlanner.GENRE_BATCH_SIZE)
-            .coerceAtLeast(1)
-        _aiPlaylistState.value = AiPlaylistState.RunningGenreSort(
-            completedTracks = 0,
-            totalTracks = totalTracks,
-            currentBatch = 1,
-            totalBatches = totalBatches
-        )
-
-        activeAiJob = viewModelScope.launch {
-            val createdIds = linkedSetOf<String>()
-            val updatedIds = linkedSetOf<String>()
-            var totalAdded = 0
-            try {
-                aiPlaylistRepository.sortLibraryByGenre(
-                    songs = songs,
-                    onProgress = { progress ->
-                        _aiPlaylistState.value = AiPlaylistState.RunningGenreSort(
-                            completedTracks = progress.completedTracks,
-                            totalTracks = progress.totalTracks,
-                            currentBatch = progress.currentBatch,
-                            totalBatches = progress.totalBatches
-                        )
-                    },
-                    onBatchCompleted = { validatedBuckets ->
-                        val summary = collectionRepository.mergeGenreBuckets(validatedBuckets)
-                        createdIds.addAll(summary.createdIds)
-                        updatedIds.addAll(summary.updatedIds)
-                        totalAdded += summary.addedTrackCount
-                    }
-                )
-                val updatedOnlyCount = updatedIds.count { it !in createdIds }
-                val message = AiPlaylistPlanner.buildGenreSummaryMessage(
-                    createdCount = createdIds.size,
-                    updatedCount = updatedOnlyCount,
-                    organizedTrackCount = totalAdded
-                )
-                _aiPlaylistState.value = AiPlaylistState.Success(
-                    message = message,
-                    affectedCollectionIds = (createdIds + updatedIds).toList()
-                )
-            } catch (e: CancellationException) {
-                _aiPlaylistState.value = if (totalAdded > 0) {
-                    val updatedOnlyCount = updatedIds.count { it !in createdIds }
-                    AiPlaylistState.Success(
-                        message = "Stopped early. Saved $totalAdded sorted ${if (totalAdded == 1) "track" else "tracks"} across ${createdIds.size + updatedOnlyCount} playlists.",
-                        affectedCollectionIds = (createdIds + updatedIds).toList()
-                    )
-                } else {
-                    AiPlaylistState.Idle
-                }
-                throw e
-            } catch (e: Exception) {
-                android.util.Log.e("MorphViewModel", "AI genre sorting failed", e)
-                _aiPlaylistState.value = AiPlaylistState.Error(
-                    message = AiPlaylistPlanner.extractErrorMessage(e),
-                    retryAction = AiRetryAction.SortByGenre
-                )
-            }
-        }
-    }
-
-    fun openMoodPlaylistDialog() {
-        _moodDialogError.value = null
-        _isMoodDialogOpen.value = true
-    }
-
-    fun dismissMoodPlaylistDialog() {
-        if (_aiPlaylistState.value is AiPlaylistState.RunningMoodPlaylist) return
-        _isMoodDialogOpen.value = false
-        _moodDialogError.value = null
-    }
-
-    fun createMoodPlaylist(moodPrompt: String) {
-        val trimmed = moodPrompt.trim()
-        if (trimmed.isEmpty()) {
-            _moodDialogError.value = "Describe a mood or pick a quick idea."
-            return
-        }
-        val songs = allLibrarySongs.value
-        if (songs.isEmpty()) {
-            _moodDialogError.value = "Add a music folder first so AI can pick songs."
-            return
-        }
-        activeAiJob?.cancel()
-        _moodDialogError.value = null
-        _aiPlaylistState.value = AiPlaylistState.RunningMoodPlaylist(moodPrompt = trimmed)
-
-        activeAiJob = viewModelScope.launch {
-            try {
-                val draft = aiPlaylistRepository.createMoodPlaylist(
-                    moodPrompt = trimmed,
-                    songs = songs
-                )
-                if (draft.trackIds.isEmpty()) {
-                    _moodDialogError.value = "No songs clearly matched \"$trimmed\". Try a broader mood."
-                    _aiPlaylistState.value = AiPlaylistState.Idle
-                    return@launch
-                }
-                val result = collectionRepository.createCollection(
-                    name = draft.name,
-                    coverReference = null,
-                    initialTrackIds = draft.trackIds
-                )
-                result.onSuccess { newId ->
-                    _isMoodDialogOpen.value = false
-                    _moodDialogError.value = null
-                    val count = draft.trackIds.size
-                    _aiPlaylistState.value = AiPlaylistState.Success(
-                        message = "Created \"${draft.name}\" with $count ${if (count == 1) "track" else "tracks"}.",
-                        affectedCollectionIds = listOf(newId)
-                    )
-                    showPlaybackCue("Created \"${draft.name}\"")
-                }.onFailure { err ->
-                    val msg = err.message ?: "Could not save mood playlist."
-                    _moodDialogError.value = msg
-                    _aiPlaylistState.value = AiPlaylistState.Error(
-                        message = msg,
-                        retryAction = AiRetryAction.CreateMood(trimmed)
-                    )
-                }
-            } catch (e: CancellationException) {
-                _aiPlaylistState.value = AiPlaylistState.Idle
-                throw e
-            } catch (e: Exception) {
-                android.util.Log.e("MorphViewModel", "AI mood playlist creation failed", e)
-                val msg = AiPlaylistPlanner.extractErrorMessage(e)
-                _moodDialogError.value = msg
-                _aiPlaylistState.value = AiPlaylistState.Error(
-                    message = msg,
-                    retryAction = AiRetryAction.CreateMood(trimmed)
-                )
-            }
-        }
-    }
-
-    fun cancelAiTask() {
-        activeAiJob?.cancel()
-        activeAiJob = null
-        _moodDialogError.value = null
-    }
-
-    fun retryLastAiAction() {
-        val current = _aiPlaylistState.value as? AiPlaylistState.Error ?: return
-        when (val action = current.retryAction) {
-            AiRetryAction.SortByGenre -> startAiGenreSort()
-            is AiRetryAction.CreateMood -> {
-                _isMoodDialogOpen.value = true
-                createMoodPlaylist(action.moodPrompt)
-            }
-        }
-    }
-
-    fun dismissAiStatus() {
-        _aiPlaylistState.value = AiPlaylistState.Idle
-        _moodDialogError.value = null
     }
 
     // ---- Contextual Song Menu ----

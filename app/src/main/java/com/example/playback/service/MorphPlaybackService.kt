@@ -6,6 +6,8 @@ import android.content.Intent
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import android.util.Log
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -61,6 +63,11 @@ class MorphPlaybackService : MediaSessionService() {
                 if (!isPlaying) {
                     AudioSpectrumBus.clear()
                 }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                Log.w("MorphPlaybackService", "Playback error: ${error.errorCodeName}", error)
+                AudioSpectrumBus.clear()
             }
         })
 

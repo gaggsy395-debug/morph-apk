@@ -48,7 +48,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.design.MorphFonts
-import com.example.data.ai.AiPlaylistState
 import com.example.domain.models.BrowsingSource
 import com.example.domain.models.ShuffleMode
 import com.example.ui.carousel.CoverFlowCarousel
@@ -67,7 +66,6 @@ import com.example.ui.overlays.EditableComponentFrame
 import com.example.ui.overlays.EditableLayoutElement
 import com.example.ui.overlays.LayoutEditorOverlay
 import com.example.ui.overlays.MinimalSearchOverlay
-import com.example.ui.overlays.MoodPlaylistDialog
 import com.example.ui.overlays.SettingsOverlay
 import com.example.ui.overlays.SongContextMenuOverlay
 import com.example.ui.overlays.SongDetailsDialog
@@ -133,9 +131,6 @@ fun MorphPlayerScreen(
     val selectedLayoutElement by viewModel.selectedLayoutElement.collectAsStateWithLifecycle()
     val importExportStatus by viewModel.importExportStatus.collectAsStateWithLifecycle()
     val playbackModeCue by viewModel.playbackModeCue.collectAsStateWithLifecycle()
-    val aiPlaylistState by viewModel.aiPlaylistState.collectAsStateWithLifecycle()
-    val isMoodDialogOpen by viewModel.isMoodDialogOpen.collectAsStateWithLifecycle()
-    val moodDialogError by viewModel.moodDialogError.collectAsStateWithLifecycle()
 
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -233,8 +228,7 @@ fun MorphPlayerScreen(
     val anyOverlayOpen = isSettingsOpen || isSearchOpen || isLayoutEditorOpen ||
         isCollectionsOpen || isEchoOpen || contextMenuSong != null ||
         addToCollectionSong != null || songDetailsTarget != null ||
-        collectionEditorState != null || confirmDeleteCollection != null ||
-        confirmClearEcho || isMoodDialogOpen
+        collectionEditorState != null || confirmDeleteCollection != null || confirmClearEcho
 
     val playbackSourceLabel = playbackState.activePlaybackCollectionName?.takeIf { activeName ->
         when (val browse = browsingSource) {
@@ -675,12 +669,6 @@ fun MorphPlayerScreen(
                 onAddSongsToCollection = viewModel::openAddSongsDialog,
                 onRemoveSongFromCollection = viewModel::removeSongFromCollection,
                 onReorderCollectionTracks = viewModel::reorderCollectionTracks,
-                aiPlaylistState = aiPlaylistState,
-                onAiSortByGenre = viewModel::startAiGenreSort,
-                onAiOpenMoodPlaylist = viewModel::openMoodPlaylistDialog,
-                onAiCancel = viewModel::cancelAiTask,
-                onAiRetry = viewModel::retryLastAiAction,
-                onAiDismissStatus = viewModel::dismissAiStatus,
                 onDismiss = viewModel::closeCollections
             )
 
@@ -800,17 +788,6 @@ fun MorphPlayerScreen(
                 isDestructive = true,
                 onConfirm = viewModel::confirmClearEchoHistory,
                 onDismiss = viewModel::dismissClearEchoHistory
-            )
-
-            // Layer 3: AI Mood Playlist Input Dialog
-            MoodPlaylistDialog(
-                visible = isMoodDialogOpen,
-                isLoading = aiPlaylistState is AiPlaylistState.RunningMoodPlaylist,
-                errorMessage = moodDialogError,
-                theme = adaptedTheme,
-                onCreate = viewModel::createMoodPlaylist,
-                onCancelLoading = viewModel::cancelAiTask,
-                onDismiss = viewModel::dismissMoodPlaylistDialog
             )
         }
     }
