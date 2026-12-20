@@ -31,15 +31,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -64,13 +70,13 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.core.design.MorphFonts
+import com.example.core.utilities.ArtworkHelper
 import com.example.core.utilities.TimeFormatter
 import com.example.domain.models.MusicCollection
 import com.example.domain.models.Song
 import com.example.domain.models.ThemeConfig
 import com.example.ui.effects.ProceduralArtwork
 import com.example.ui.effects.floatingGlassShadow
-import java.io.File
 
 @Composable
 fun SongContextMenuOverlay(
@@ -82,6 +88,12 @@ fun SongContextMenuOverlay(
     onAddToCollection: (Song) -> Unit,
     onRemoveFromCurrentCollection: ((Song) -> Unit)? = null,
     onPlayNext: (Song) -> Unit,
+    onAddToQueue: ((Song) -> Unit)? = null,
+    onStartRadio: ((Song) -> Unit)? = null,
+    onViewArtist: ((Song) -> Unit)? = null,
+    onViewAlbum: ((Song) -> Unit)? = null,
+    onViewLyrics: ((Song) -> Unit)? = null,
+    onShareSong: ((Song) -> Unit)? = null,
     onPlayNow: ((Song) -> Unit)? = null,
     onToggleFavorite: (Song) -> Unit,
     onViewInfo: (Song) -> Unit
@@ -102,9 +114,9 @@ fun SongContextMenuOverlay(
     ) {
         val currentSong = song ?: return@AnimatedVisibility
         val context = LocalContext.current
-        val artworkRequest = remember(currentSong.artworkPath) {
-            currentSong.artworkPath?.let { path ->
-                ImageRequest.Builder(context).data(File(path)).crossfade(true).build()
+        val artworkRequest = remember(currentSong.artworkPath, currentSong.providerId) {
+            ArtworkHelper.toCoilModel(currentSong)?.let { model ->
+                ImageRequest.Builder(context).data(model).crossfade(true).build()
             }
         }
 
@@ -262,6 +274,71 @@ fun SongContextMenuOverlay(
                             modifier = Modifier.testTag("context_play_next")
                         )
 
+                        if (onAddToQueue != null) {
+                            ContextMenuRow(
+                                icon = Icons.Rounded.PlaylistAdd,
+                                label = "Add to queue",
+                                theme = theme,
+                                onClick = {
+                                    onDismiss()
+                                    onAddToQueue(currentSong)
+                                },
+                                modifier = Modifier.testTag("context_add_to_queue")
+                            )
+                        }
+
+                        if (onStartRadio != null) {
+                            ContextMenuRow(
+                                icon = Icons.Rounded.Radio,
+                                label = "Start radio",
+                                theme = theme,
+                                onClick = {
+                                    onDismiss()
+                                    onStartRadio(currentSong)
+                                },
+                                modifier = Modifier.testTag("context_start_radio")
+                            )
+                        }
+
+                        if (onViewLyrics != null && currentSong.supportsLyrics) {
+                            ContextMenuRow(
+                                icon = Icons.Rounded.Lyrics,
+                                label = "Lyrics",
+                                theme = theme,
+                                onClick = {
+                                    onDismiss()
+                                    onViewLyrics(currentSong)
+                                },
+                                modifier = Modifier.testTag("context_lyrics")
+                            )
+                        }
+
+                        if (onViewArtist != null && currentSong.artist.isNotBlank() && !currentSong.artist.equals("Unknown artist", ignoreCase = true)) {
+                            ContextMenuRow(
+                                icon = Icons.Rounded.Person,
+                                label = "View artist",
+                                theme = theme,
+                                onClick = {
+                                    onDismiss()
+                                    onViewArtist(currentSong)
+                                },
+                                modifier = Modifier.testTag("context_view_artist")
+                            )
+                        }
+
+                        if (onViewAlbum != null && (!currentSong.albumId.isNullOrBlank() || (!currentSong.isRemote && currentSong.album.isNotBlank()))) {
+                            ContextMenuRow(
+                                icon = Icons.Rounded.Album,
+                                label = "View album",
+                                theme = theme,
+                                onClick = {
+                                    onDismiss()
+                                    onViewAlbum(currentSong)
+                                },
+                                modifier = Modifier.testTag("context_view_album")
+                            )
+                        }
+
                         ContextMenuRow(
                             icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             label = if (isFavorite) "Remove from favorites" else "Add to favorites",
@@ -273,6 +350,19 @@ fun SongContextMenuOverlay(
                             },
                             modifier = Modifier.testTag("context_toggle_favorite")
                         )
+
+                        if (onShareSong != null && !currentSong.shareUrl.isNullOrBlank()) {
+                            ContextMenuRow(
+                                icon = Icons.Rounded.Share,
+                                label = "Share track",
+                                theme = theme,
+                                onClick = {
+                                    onDismiss()
+                                    onShareSong(currentSong)
+                                },
+                                modifier = Modifier.testTag("context_share_track")
+                            )
+                        }
 
                         ContextMenuRow(
                             icon = Icons.Rounded.Info,
@@ -588,7 +678,9 @@ fun SongDetailsDialog(
                     DetailLine("Artist", item.artist.ifBlank { "Unknown Artist" }, theme)
                     if (item.album.isNotBlank()) DetailLine("Album", item.album, theme)
                     if (item.genre.isNotBlank()) DetailLine("Genre", item.genre, theme)
+                    DetailLine("Source", item.sourceBadgeLabel, theme)
                     DetailLine("Duration", TimeFormatter.formatDuration(item.durationMs), theme)
+                    if (!item.releaseDate.isNullOrBlank()) DetailLine("Release", item.releaseDate.take(10), theme)
                     if (item.fileName.isNotBlank()) DetailLine("File", item.fileName, theme)
                     if (item.sizeBytes > 0L) {
                         val mb = item.sizeBytes / (1024f * 1024f)

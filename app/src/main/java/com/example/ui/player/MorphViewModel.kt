@@ -5,17 +5,30 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.MorphApplication
+import com.example.core.utilities.SearchQueryNormalizer
+import com.example.data.providers.ProviderResult
 import com.example.data.settings.StoredEchoPrefs
+import com.example.domain.models.AlbumDetail
+import com.example.domain.models.AlbumSummary
+import com.example.domain.models.ArtistDetail
+import com.example.domain.models.ArtistSummary
+import com.example.domain.models.AudioQuality
 import com.example.domain.models.BrowsingSource
+import com.example.domain.models.CacheUsageSummary
 import com.example.domain.models.EchoPeriod
 import com.example.domain.models.EchoSummary
+import com.example.domain.models.LyricsData
 import com.example.domain.models.MusicCollection
+import com.example.domain.models.MusicProviderInfo
 import com.example.domain.models.MusicSourceState
 import com.example.domain.models.PlaybackState
 import com.example.domain.models.RepeatMode
+import com.example.domain.models.SearchSourceFilter
 import com.example.domain.models.ShuffleMode
 import com.example.domain.models.SmartCollection
 import com.example.domain.models.Song
+import com.example.domain.models.StreamingPreferences
+import com.example.domain.models.SubsonicServerConfig
 import com.example.domain.models.ThemeConfig
 import com.example.ui.overlays.EditableLayoutElement
 import kotlinx.coroutines.Job
@@ -49,6 +62,8 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
     private val collectionRepository = app.collectionRepository
     private val echoRepository = app.echoRepository
     private val playbackController = app.playbackController
+    private val unifiedMusicRepository = app.unifiedMusicRepository
+    private val lyricsRepository = app.lyricsRepository
 
     val activeTheme: StateFlow<ThemeConfig> = themeRepository.activeTheme
     val savedThemes: StateFlow<List<ThemeConfig>> = themeRepository.savedThemes
@@ -58,10 +73,17 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
     val sourceState: StateFlow<MusicSourceState> = musicRepository.sourceState
     val allLibrarySongs: StateFlow<List<Song>> = musicRepository.songs
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val remoteTracks: StateFlow<List<Song>> = unifiedMusicRepository.remoteTracks
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val favoriteSongIds: StateFlow<Set<String>> = settingsDataStore.favoriteSongIds
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
     val echoPrefs: StateFlow<StoredEchoPrefs> = settingsDataStore.echoPrefs
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), StoredEchoPrefs())
+    val streamingPrefs: StateFlow<StreamingPreferences> = settingsDataStore.streamingPrefs
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), StreamingPreferences())
+    val providerStatuses: StateFlow<List<MusicProviderInfo>> = unifiedMusicRepository.providerStatuses
+    val recentSearches: StateFlow<List<String>> = unifiedMusicRepository.recentSearches
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val queueSongs: StateFlow<List<Song>> = playbackController.queue
     val playbackState: StateFlow<PlaybackState> = playbackController.playbackState
@@ -173,33 +195,108 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
     private val _searchFavoritesOnly = MutableStateFlow(false)
     val searchFavoritesOnly: StateFlow<Boolean> = _searchFavoritesOnly.asStateFlow()
 
-    val searchResults: StateFlow<List<Song>> = combine(
+    private val _searchSourceFilter = MutableStateFlow(SearchSourceFilter.ALL)
+    val searchSourceFilter: StateFlow<SearchSourceFilter> = _searchSourceFilter.asStateFlow()
+
+    private val _isSearchingOnline = MutableStateFlow(false)
+    val isSearchingOnline: StateFlow<Boolean> = _isSearchingOnline.asStateFlow()
+
+    private val _onlineErrorMessage = MutableStateFlow<String?>(null)
+    val onlineErrorMessage: StateFlow<String?> = _onlineErrorMessage.asStateFlow()
+
+    private val _hasMoreOnline = MutableStateFlow(false)
+    val hasMoreOnline: StateFlow<Boolean> = _hasMoreOnline.asStateFlow()
+
+    private val _onlineSearchTracks = MutableStateFlow<List<Song>>(emptyList())
+    private val _trendingTracks = MutableStateFlow<List<Song>>(emptyList())
+    val trendingTracks: StateFlow<List<Song>> = _trendingTracks.asStateFlow()
+
+    private val _artistResults = MutableStateFlow<List<ArtistSummary>>(emptyList())
+    val artistResults: StateFlow<List<ArtistSummary>> = _artistResults.asStateFlow()
+
+    private val _albumResults = MutableStateFlow<List<AlbumSummary>>(emptyList())
+    val albumResults: StateFlow<List<AlbumSummary>> = _albumResults.asStateFlow()
+
+    // Artist & Album detail overlays
+    private val _artistDetailOpen = MutableStateFlow(false)
+    val artistDetailOpen: StateFlow<Boolean> = _artistDetailOpen.asStateFlow()
+    private val _artistDetailLoading = MutableStateFlow(false)
+    val artistDetailLoading: StateFlow<Boolean> = _artistDetailLoading.asStateFlow()
+    private val _artistDetailError = MutableStateFlow<String?>(null)
+    val artistDetailError: StateFlow<String?> = _artistDetailError.asStateFlow()
+    private val _artistDetail = MutableStateFlow<ArtistDetail?>(null)
+    val artistDetail: StateFlow<ArtistDetail?> = _artistDetail.asStateFlow()
+
+    private val _albumDetailOpen = MutableStateFlow(false)
+    val albumDetailOpen: StateFlow<Boolean> = _albumDetailOpen.asStateFlow()
+    private val _albumDetailLoading = MutableStateFlow(false)
+    val albumDetailLoading: StateFlow<Boolean> = _albumDetailLoading.asStateFlow()
+    private val _albumDetailError = MutableStateFlow<String?>(null)
+    val albumDetailError: StateFlow<String?> = _albumDetailError.asStateFlow()
+    private val _albumDetail = MutableStateFlow<AlbumDetail?>(null)
+    val albumDetail: StateFlow<AlbumDetail?> = _albumDetail.asStateFlow()
+
+    // Lyrics overlay
+    private val _lyricsOpen = MutableStateFlow(false)
+    val lyricsOpen: StateFlow<Boolean> = _lyricsOpen.asStateFlow()
+    private val _lyricsLoading = MutableStateFlow(false)
+    val lyricsLoading: StateFlow<Boolean> = _lyricsLoading.asStateFlow()
+    private val _lyricsData = MutableStateFlow<LyricsData?>(null)
+    val lyricsData: StateFlow<LyricsData?> = _lyricsData.asStateFlow()
+    private val _lyricsTargetSong = MutableStateFlow<Song?>(null)
+    val lyricsTargetSong: StateFlow<Song?> = _lyricsTargetSong.asStateFlow()
+
+    // Settings — Music sources & cache
+    private val _subsonicConfig = MutableStateFlow(unifiedMusicRepository.getSubsonicConfig())
+    val subsonicConfig: StateFlow<SubsonicServerConfig> = _subsonicConfig.asStateFlow()
+    private val _subsonicStatusMessage = MutableStateFlow<String?>(null)
+    val subsonicStatusMessage: StateFlow<String?> = _subsonicStatusMessage.asStateFlow()
+    private val _subsonicTesting = MutableStateFlow(false)
+    val subsonicTesting: StateFlow<Boolean> = _subsonicTesting.asStateFlow()
+    private val _cacheUsage = MutableStateFlow(CacheUsageSummary())
+    val cacheUsage: StateFlow<CacheUsageSummary> = _cacheUsage.asStateFlow()
+
+    private val localSearchResults: StateFlow<List<Song>> = combine(
         allLibrarySongs,
         searchQuery,
         favoriteSongIds,
         searchFavoritesOnly
     ) { songs, rawQuery, favIds, favOnly ->
         val pool = if (favOnly) songs.filter { it.id in favIds } else songs
-        val query = rawQuery.trim()
+        val query = SearchQueryNormalizer.normalizeForMatching(rawQuery)
         if (query.isEmpty()) {
             pool
         } else {
-            val lower = query.lowercase()
             pool.mapNotNull { song ->
-                val titleLower = song.title.lowercase()
-                val artistLower = song.artist.lowercase()
-                val albumLower = song.album.lowercase()
-                val genreLower = song.genre.lowercase()
+                val titleNorm = SearchQueryNormalizer.normalizeForMatching(song.title)
+                val artistNorm = SearchQueryNormalizer.normalizeForMatching(song.artist)
+                val albumNorm = SearchQueryNormalizer.normalizeForMatching(song.album)
+                val genreNorm = SearchQueryNormalizer.normalizeForMatching(song.genre)
                 val rank = when {
-                    titleLower.startsWith(lower) -> 0
-                    titleLower.contains(lower) -> 1
-                    artistLower.startsWith(lower) -> 2
-                    artistLower.contains(lower) -> 3
-                    albumLower.contains(lower) || genreLower.contains(lower) -> 4
+                    titleNorm.startsWith(query) -> 0
+                    titleNorm.contains(query) -> 1
+                    artistNorm.startsWith(query) -> 2
+                    artistNorm.contains(query) -> 3
+                    albumNorm.contains(query) || genreNorm.contains(query) -> 4
+                    SearchQueryNormalizer.matchesSong(song, rawQuery) -> 5
                     else -> -1
                 }
                 if (rank >= 0) rank to song else null
             }.sortedBy { it.first }.map { it.second }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val searchResults: StateFlow<List<Song>> = combine(
+        localSearchResults,
+        _onlineSearchTracks,
+        searchSourceFilter,
+        searchFavoritesOnly,
+        favoriteSongIds
+    ) { local, online, sourceFilter, favOnly, favIds ->
+        val merged = SearchQueryNormalizer.deduplicatePreferLocal(local + online)
+        merged.filter { song ->
+            unifiedMusicRepository.filterMatches(sourceFilter, song) &&
+                (!favOnly || song.id in favIds)
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -212,6 +309,12 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
     private var pendingUserSkipSync = false
     private var hasRestoredBrowseSource = false
     private var cueJob: Job? = null
+    private var onlineSearchJob: Job? = null
+    private var onlineSearchOffset: Int = 0
+    private var lastOnlineQuery: String = ""
+    private var lyricsJob: Job? = null
+    private var artistJob: Job? = null
+    private var albumJob: Job? = null
 
     init {
         playbackController.connect()
@@ -235,6 +338,14 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
                 } else if (size == 0) {
                     _focusedIndex.value = 0
                 }
+            }
+        }
+
+        // Sync streaming preferences to playback controller
+        viewModelScope.launch {
+            settingsDataStore.streamingPrefs.collect { prefs ->
+                playbackController.setAudioQuality(prefs.audioQuality)
+                playbackController.setRadioEnabled(prefs.radioEnabled)
             }
         }
 
@@ -717,6 +828,8 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
         val state = _collectionEditorState.value ?: return
         dismissCollectionEditor()
         viewModelScope.launch {
+            // Ensure any selected remote tracks are persisted before referencing them in a collection
+            persistSelectedIfRemote(selectedSongIds)
             when (state) {
                 is CollectionEditorState.Create -> {
                     val result = collectionRepository.createCollection(
@@ -802,9 +915,27 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleTrackMembership(songId: String, collectionId: String, shouldBeMember: Boolean) {
         viewModelScope.launch {
+            if (shouldBeMember) {
+                persistSelectedIfRemote(listOf(songId))
+            }
             collectionRepository.setTrackMembership(songId, collectionId, shouldBeMember)
             val colName = collections.value.firstOrNull { it.id == collectionId }?.name ?: "collection"
             showPlaybackCue(if (shouldBeMember) "Added to $colName" else "Removed from $colName")
+        }
+    }
+
+    private suspend fun persistSelectedIfRemote(ids: List<String>) {
+        if (ids.isEmpty()) return
+        val idSet = ids.toSet()
+        val candidates = (
+            _onlineSearchTracks.value +
+                _trendingTracks.value +
+                _artistDetail.value?.tracks.orEmpty() +
+                _albumDetail.value?.tracks.orEmpty() +
+                listOfNotNull(_contextMenuSong.value, _addToCollectionSong.value, playbackState.value.currentSong)
+            ).filter { it.isRemote && it.id in idSet }.distinctBy { it.id }
+        if (candidates.isNotEmpty()) {
+            unifiedMusicRepository.persistRemoteTracks(candidates)
         }
     }
 
@@ -835,8 +966,37 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playNextSong(song: Song) {
-        playbackController.playNext(song)
-        showPlaybackCue("Playing next: ${song.title}")
+        viewModelScope.launch {
+            if (song.isRemote) unifiedMusicRepository.persistRemoteTrack(song)
+            playbackController.playNext(song)
+            showPlaybackCue("Playing next: ${song.title}")
+        }
+    }
+
+    fun addToQueue(song: Song) {
+        viewModelScope.launch {
+            if (song.isRemote) unifiedMusicRepository.persistRemoteTrack(song)
+            playbackController.addToQueue(song)
+            showPlaybackCue("Added to queue: ${song.title}")
+        }
+    }
+
+    fun startRadio(seed: Song) {
+        showPlaybackCue("Starting radio…")
+        viewModelScope.launch {
+            if (seed.isRemote) unifiedMusicRepository.persistRemoteTrack(seed)
+            val related = unifiedMusicRepository.getRelatedTracks(seed, limit = 12)
+            playbackController.startRadio(seed, related)
+            showPlaybackCue("Radio · ${seed.title}")
+        }
+    }
+
+    fun retryPlayback() {
+        playbackController.retryCurrentTrack()
+    }
+
+    fun clearPlaybackError() {
+        playbackController.clearPlaybackError()
     }
 
     fun playSongNowFromMenu(song: Song) {
@@ -880,25 +1040,38 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onEchoSongTapped(trackId: String, isAvailable: Boolean) {
         if (!isAvailable) {
-            showPlaybackCue("This song is no longer in your library.")
+            showPlaybackCue("This song is no longer available.")
             return
         }
-        val song = allLibrarySongs.value.firstOrNull { it.id == trackId }
-        if (song == null) {
-            showPlaybackCue("This song is no longer in your library.")
+        val localMatch = allLibrarySongs.value.firstOrNull { it.id == trackId }
+        if (localMatch != null) {
+            _isEchoOpen.value = false
+            val all = allLibrarySongs.value
+            val idx = all.indexOfFirst { it.id == trackId }.coerceAtLeast(0)
+            _browsingSource.value = BrowsingSource.AllMusic
+            _focusedIndex.value = idx
+            playbackController.playFromCollection(
+                collectionId = null,
+                collectionName = null,
+                songs = all,
+                startIndex = idx
+            )
             return
         }
-        _isEchoOpen.value = false
-        val all = allLibrarySongs.value
-        val idx = all.indexOfFirst { it.id == trackId }.coerceAtLeast(0)
-        _browsingSource.value = BrowsingSource.AllMusic
-        _focusedIndex.value = idx
-        playbackController.playFromCollection(
-            collectionId = null,
-            collectionName = null,
-            songs = all,
-            startIndex = idx
-        )
+        val remoteMatch = remoteTracks.value.firstOrNull { it.id == trackId }
+        if (remoteMatch != null) {
+            _isEchoOpen.value = false
+            playbackController.playFromCollection(
+                collectionId = "online_stream:${remoteMatch.id}",
+                collectionName = remoteMatch.sourceBadgeLabel,
+                songs = listOf(remoteMatch),
+                startIndex = 0,
+                persistCollectionId = false
+            )
+            showPlaybackCue("Streaming from ${remoteMatch.sourceBadgeLabel}")
+            return
+        }
+        showPlaybackCue("This song is no longer in your library.")
     }
 
     fun saveTracksAsCollection(defaultName: String, trackIds: List<String>) {
@@ -947,24 +1120,160 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
 
     suspend fun exportEchoDataJson(): String = echoRepository.exportListeningDataJson()
 
-    // ---- Search / Settings / Theme ----
+    // ---- Search / Discovery / Artist / Album / Lyrics / Settings / Theme ----
 
     fun openSearch() {
         _isSettingsOpen.value = false
         _isLayoutEditorOpen.value = false
         _isCollectionsOpen.value = false
         _isEchoOpen.value = false
+        _artistDetailOpen.value = false
+        _albumDetailOpen.value = false
+        _lyricsOpen.value = false
         _searchFavoritesOnly.value = playbackState.value.favoritesOnlyMode
         _isSearchOpen.value = true
+        loadTrendingIfNeeded()
     }
 
     fun closeSearch() {
+        onlineSearchJob?.cancel()
         _isSearchOpen.value = false
         _searchQuery.value = ""
+        _onlineSearchTracks.value = emptyList()
+        _artistResults.value = emptyList()
+        _albumResults.value = emptyList()
+        _onlineErrorMessage.value = null
+        _hasMoreOnline.value = false
+        _isSearchingOnline.value = false
+        onlineSearchOffset = 0
+        lastOnlineQuery = ""
     }
 
     fun updateSearchQuery(query: String) {
         _searchQuery.value = query
+        onlineSearchJob?.cancel()
+        val trimmed = SearchQueryNormalizer.normalizeForApi(query)
+        if (trimmed.length < 2) {
+            _onlineSearchTracks.value = emptyList()
+            _artistResults.value = emptyList()
+            _albumResults.value = emptyList()
+            _onlineErrorMessage.value = null
+            _hasMoreOnline.value = false
+            _isSearchingOnline.value = false
+            onlineSearchOffset = 0
+            lastOnlineQuery = ""
+            return
+        }
+        if (_searchSourceFilter.value == SearchSourceFilter.LOCAL) return
+        onlineSearchJob = viewModelScope.launch {
+            delay(350L)
+            executeOnlineSearch(trimmed, offset = 0, append = false)
+        }
+    }
+
+    fun submitSearchQuery(query: String) {
+        val trimmed = SearchQueryNormalizer.normalizeForApi(query)
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            unifiedMusicRepository.recordSearchQuery(trimmed)
+        }
+        if (_searchSourceFilter.value != SearchSourceFilter.LOCAL && trimmed.length >= 2) {
+            onlineSearchJob?.cancel()
+            onlineSearchJob = viewModelScope.launch {
+                executeOnlineSearch(trimmed, offset = 0, append = false)
+            }
+        }
+    }
+
+    fun setSearchSourceFilter(filter: SearchSourceFilter) {
+        _searchSourceFilter.value = filter
+        val trimmed = SearchQueryNormalizer.normalizeForApi(_searchQuery.value)
+        if (filter != SearchSourceFilter.LOCAL && trimmed.length >= 2 && _onlineSearchTracks.value.isEmpty()) {
+            onlineSearchJob?.cancel()
+            onlineSearchJob = viewModelScope.launch {
+                executeOnlineSearch(trimmed, offset = 0, append = false)
+            }
+        } else if (filter != SearchSourceFilter.LOCAL && trimmed.isEmpty()) {
+            loadTrendingIfNeeded()
+        }
+    }
+
+    fun retryOnlineSearch() {
+        val trimmed = SearchQueryNormalizer.normalizeForApi(_searchQuery.value)
+        if (trimmed.length < 2) {
+            loadTrendingIfNeeded(force = true)
+            return
+        }
+        onlineSearchJob?.cancel()
+        onlineSearchJob = viewModelScope.launch {
+            executeOnlineSearch(trimmed, offset = 0, append = false)
+        }
+    }
+
+    fun loadMoreOnlineResults() {
+        if (_isSearchingOnline.value || !_hasMoreOnline.value || lastOnlineQuery.isBlank()) return
+        onlineSearchJob?.cancel()
+        onlineSearchJob = viewModelScope.launch {
+            executeOnlineSearch(lastOnlineQuery, offset = onlineSearchOffset, append = true)
+        }
+    }
+
+    fun removeRecentSearch(query: String) {
+        viewModelScope.launch {
+            unifiedMusicRepository.deleteSearchQuery(query)
+        }
+    }
+
+    fun clearSearchHistory() {
+        viewModelScope.launch {
+            unifiedMusicRepository.clearSearchHistory()
+            showPlaybackCue("Search history cleared")
+        }
+    }
+
+    private fun loadTrendingIfNeeded(force: Boolean = false) {
+        val prefs = streamingPrefs.value
+        if (!prefs.showDiscoverySuggestions || !prefs.audiusEnabled) {
+            _trendingTracks.value = emptyList()
+            return
+        }
+        if (!force && _trendingTracks.value.isNotEmpty()) return
+        viewModelScope.launch {
+            when (val res = unifiedMusicRepository.getTrendingOnline(limit = 16)) {
+                is ProviderResult.Success -> _trendingTracks.value = res.value
+                is ProviderResult.Error -> {
+                    if (_searchQuery.value.isBlank() && _searchSourceFilter.value == SearchSourceFilter.ONLINE) {
+                        _onlineErrorMessage.value = res.failure.userMessage
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun executeOnlineSearch(query: String, offset: Int, append: Boolean) {
+        val prefs = streamingPrefs.value
+        _isSearchingOnline.value = true
+        if (!append) _onlineErrorMessage.value = null
+        val res = unifiedMusicRepository.searchOnline(
+            query = query,
+            offset = offset,
+            limit = 20,
+            prefs = prefs
+        )
+        _isSearchingOnline.value = false
+        lastOnlineQuery = query
+        onlineSearchOffset = res.nextOffset
+        _hasMoreOnline.value = res.hasMoreOnline
+        _onlineErrorMessage.value = res.errorMessage
+        if (append) {
+            _onlineSearchTracks.value = (_onlineSearchTracks.value + res.tracks).distinctBy { it.id }
+            _artistResults.value = (_artistResults.value + res.artists).distinctBy { "${it.providerId}:${it.artistId}" }
+            _albumResults.value = (_albumResults.value + res.albums).distinctBy { "${it.providerId}:${it.albumId}" }
+        } else {
+            _onlineSearchTracks.value = res.tracks
+            _artistResults.value = res.artists
+            _albumResults.value = res.albums
+        }
     }
 
     fun setSearchFavoritesOnly(favoritesOnly: Boolean) {
@@ -972,10 +1281,38 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectSongFromSearch(song: Song) {
+        if (song.isRemote) {
+            val contextTracks = buildList {
+                addAll(searchResults.value.filter { it.isRemote })
+                if (none { it.id == song.id }) {
+                    addAll(_trendingTracks.value.filter { it.isRemote })
+                }
+                if (none { it.id == song.id }) add(song)
+            }.distinctBy { it.id }
+            val startIndex = contextTracks.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+            viewModelScope.launch {
+                unifiedMusicRepository.persistRemoteTrack(song)
+                playbackController.playFromCollection(
+                    collectionId = "online_stream:${song.providerId}",
+                    collectionName = song.sourceBadgeLabel,
+                    songs = contextTracks,
+                    startIndex = startIndex,
+                    persistCollectionId = false
+                )
+            }
+            val q = _searchQuery.value.trim()
+            if (q.length >= 2) {
+                viewModelScope.launch { unifiedMusicRepository.recordSearchQuery(q) }
+            }
+            closeSearch()
+            showPlaybackCue("Streaming from ${song.sourceBadgeLabel}")
+            return
+        }
+
         val all = allLibrarySongs.value
         val activeColId = playbackState.value.activePlaybackCollectionId
-        var songs = queueSongs.value
-        var idx = songs.indexOfFirst { it.id == song.id }
+        val songs = queueSongs.value
+        val idx = songs.indexOfFirst { it.id == song.id }
 
         if (idx < 0 || activeColId != null) {
             if (playbackState.value.favoritesOnlyMode) {
@@ -1012,11 +1349,224 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
         closeSearch()
     }
 
+    fun playTrackListFromDetail(title: String, tracks: List<Song>, startIndex: Int, shuffle: Boolean) {
+        if (tracks.isEmpty()) return
+        val clamped = startIndex.coerceIn(0, tracks.lastIndex)
+        val finalIdx = if (shuffle) (0 until tracks.size).random() else clamped
+        viewModelScope.launch {
+            unifiedMusicRepository.persistRemoteTracks(tracks)
+            playbackController.playFromCollection(
+                collectionId = "detail:${title.lowercase().replace(" ", "_")}",
+                collectionName = title,
+                songs = tracks,
+                startIndex = finalIdx,
+                shuffleOverride = if (shuffle) ShuffleMode.SHUFFLE else ShuffleMode.OFF,
+                persistCollectionId = false
+            )
+        }
+        closeArtistDetail()
+        closeAlbumDetail()
+        showPlaybackCue(if (shuffle) "Shuffling $title" else "Playing $title")
+    }
+
+    fun saveRemoteListAsCollection(defaultName: String, tracks: List<Song>) {
+        viewModelScope.launch {
+            unifiedMusicRepository.persistRemoteTracks(tracks)
+            openCreateCollectionDialog(defaultName = defaultName, initialSongIds = tracks.map { it.id })
+        }
+    }
+
+    // ---- Artist & Album Detail Overlays ----
+
+    fun openArtistForSong(song: Song) {
+        val artistId = song.artistId?.takeIf { it.isNotBlank() } ?: song.artist
+        openArtistById(song.providerId, artistId)
+    }
+
+    fun openArtistSummary(summary: ArtistSummary) {
+        openArtistById(summary.providerId, summary.artistId)
+    }
+
+    private fun openArtistById(providerId: String, artistId: String) {
+        artistJob?.cancel()
+        _artistDetailOpen.value = true
+        _artistDetailLoading.value = true
+        _artistDetailError.value = null
+        _artistDetail.value = null
+        artistJob = viewModelScope.launch {
+            when (val res = unifiedMusicRepository.getArtistDetail(providerId, artistId)) {
+                is ProviderResult.Success -> _artistDetail.value = res.value
+                is ProviderResult.Error -> _artistDetailError.value = res.failure.userMessage
+            }
+            _artistDetailLoading.value = false
+        }
+    }
+
+    fun closeArtistDetail() {
+        artistJob?.cancel()
+        _artistDetailOpen.value = false
+    }
+
+    fun openAlbumForSong(song: Song) {
+        val albumId = song.albumId?.takeIf { it.isNotBlank() } ?: song.album
+        openAlbumById(song.providerId, albumId)
+    }
+
+    fun openAlbumSummary(summary: AlbumSummary) {
+        openAlbumById(summary.providerId, summary.albumId)
+    }
+
+    fun openAlbumById(providerId: String, albumId: String) {
+        albumJob?.cancel()
+        _albumDetailOpen.value = true
+        _albumDetailLoading.value = true
+        _albumDetailError.value = null
+        _albumDetail.value = null
+        albumJob = viewModelScope.launch {
+            when (val res = unifiedMusicRepository.getAlbumDetail(providerId, albumId)) {
+                is ProviderResult.Success -> _albumDetail.value = res.value
+                is ProviderResult.Error -> _albumDetailError.value = res.failure.userMessage
+            }
+            _albumDetailLoading.value = false
+        }
+    }
+
+    fun closeAlbumDetail() {
+        albumJob?.cancel()
+        _albumDetailOpen.value = false
+    }
+
+    // ---- Lyrics Overlay ----
+
+    fun openLyrics(song: Song) {
+        lyricsJob?.cancel()
+        _lyricsTargetSong.value = song
+        _lyricsOpen.value = true
+        _lyricsLoading.value = true
+        _lyricsData.value = null
+        lyricsJob = viewModelScope.launch {
+            _lyricsData.value = lyricsRepository.getLyrics(song)
+            _lyricsLoading.value = false
+        }
+    }
+
+    fun closeLyrics() {
+        lyricsJob?.cancel()
+        _lyricsOpen.value = false
+    }
+
+    // ---- Music Sources, Personal Server, Streaming & Cache Settings ----
+
+    fun toggleAudius(enabled: Boolean) {
+        viewModelScope.launch {
+            unifiedMusicRepository.setAudiusEnabled(enabled)
+            if (!enabled) {
+                _trendingTracks.value = emptyList()
+            }
+            showPlaybackCue(if (enabled) "Online catalog enabled" else "Online catalog off")
+        }
+    }
+
+    fun toggleSubsonic(enabled: Boolean) {
+        viewModelScope.launch {
+            unifiedMusicRepository.setSubsonicEnabled(enabled)
+            showPlaybackCue(if (enabled) "Personal server enabled" else "Personal server paused")
+        }
+    }
+
+    fun testAndSaveSubsonic(serverUrl: String, username: String, password: String, displayName: String) {
+        if (_subsonicTesting.value) return
+        val existingConfig = unifiedMusicRepository.getSubsonicConfig()
+        val effectivePassword = password.ifBlank { "" }
+        _subsonicTesting.value = true
+        _subsonicStatusMessage.value = "Testing connection…"
+        viewModelScope.launch {
+            if (effectivePassword.isBlank()) {
+                _subsonicTesting.value = false
+                _subsonicStatusMessage.value = "Enter your server password to test and save."
+                return@launch
+            }
+            val result = unifiedMusicRepository.testSubsonicConnection(serverUrl, username, effectivePassword)
+            when (result) {
+                is ProviderResult.Success -> {
+                    val label = displayName.ifBlank { existingConfig.displayName.ifBlank { "Personal server" } }
+                    unifiedMusicRepository.saveAndEnableSubsonic(serverUrl, username, effectivePassword, label)
+                    _subsonicConfig.value = unifiedMusicRepository.getSubsonicConfig()
+                    _subsonicStatusMessage.value = result.value
+                    showPlaybackCue("Connected to $label")
+                }
+                is ProviderResult.Error -> {
+                    _subsonicStatusMessage.value = result.failure.userMessage
+                }
+            }
+            _subsonicTesting.value = false
+        }
+    }
+
+    fun disconnectSubsonic() {
+        viewModelScope.launch {
+            unifiedMusicRepository.disconnectSubsonic()
+            _subsonicConfig.value = unifiedMusicRepository.getSubsonicConfig()
+            _subsonicStatusMessage.value = "Personal server disconnected."
+            refreshCacheUsage()
+            showPlaybackCue("Personal server disconnected")
+        }
+    }
+
+    fun selectAudioQuality(quality: AudioQuality) {
+        viewModelScope.launch {
+            settingsDataStore.setAudioQuality(quality)
+            playbackController.setAudioQuality(quality)
+            showPlaybackCue("Quality: ${quality.label}")
+        }
+    }
+
+    fun toggleWifiOnly(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsDataStore.setWifiOnlyStreaming(enabled)
+            showPlaybackCue(if (enabled) "Wi-Fi only streaming on" else "Mobile streaming allowed")
+        }
+    }
+
+    fun toggleDiscoverySuggestions(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsDataStore.setShowDiscoverySuggestions(enabled)
+            if (!enabled) _trendingTracks.value = emptyList()
+        }
+    }
+
+    fun toggleRadioEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsDataStore.setRadioEnabled(enabled)
+            playbackController.setRadioEnabled(enabled)
+            showPlaybackCue(if (enabled) "MORPH Radio enabled" else "MORPH Radio off")
+        }
+    }
+
+    fun refreshCacheUsage() {
+        viewModelScope.launch {
+            _cacheUsage.value = unifiedMusicRepository.getCacheUsage()
+        }
+    }
+
+    fun clearCache() {
+        viewModelScope.launch {
+            _cacheUsage.value = unifiedMusicRepository.clearCache()
+            showPlaybackCue("Cache cleared")
+        }
+    }
+
     fun openSettings() {
         _isSearchOpen.value = false
         _isLayoutEditorOpen.value = false
         _isCollectionsOpen.value = false
         _isEchoOpen.value = false
+        _artistDetailOpen.value = false
+        _albumDetailOpen.value = false
+        _lyricsOpen.value = false
+        _subsonicConfig.value = unifiedMusicRepository.getSubsonicConfig()
+        _subsonicStatusMessage.value = null
+        refreshCacheUsage()
         _isSettingsOpen.value = true
     }
 

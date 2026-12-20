@@ -11,17 +11,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import com.example.core.security.UrlValidator
+import com.example.data.network.MorphHttpClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
 
 /**
- * Decodes local cached album artwork at a small memory-friendly resolution and applies
- * a fast edge-clamped multi-pass box blur compatible with all Android API levels (24+).
+ * Decodes local or validated remote album artwork at a small memory-friendly resolution and
+ * applies a fast edge-clamped multi-pass box blur compatible with all Android API levels (24+).
  */
 object BlurredArtworkCache {
-    private val cache = LruCache<String, ImageBitmap>(8)
+    private val cache = LruCache<String, ImageBitmap>(10)
+    private val httpClient by lazy { MorphHttpClient() }
 
     suspend fun loadBlurred(
         artworkPath: String?,
@@ -34,10 +37,16 @@ object BlurredArtworkCache {
 
         return withContext(Dispatchers.IO) {
             try {
-                val file = File(artworkPath)
-                if (!file.exists()) return@withContext null
+                val sampled = if (UrlValidator.isHttpOrHttps(artworkPath)) {
+                    val bytes = httpClient.getBytes(artworkPath, allowHttp = true, maxBytes = 1_500_000)
+                        ?: return@withContext null
+                    decodeSmallBitmapFromBytes(bytes, targetMaxDim = 136)
+                } else {
+                    val file = File(artworkPath)
+                    if (!file.exists()) return@withContext null
+                    decodeSmallBitmap(file.absolutePath, targetMaxDim = 136)
+                } ?: return@withContext null
 
-                val sampled = decodeSmallBitmap(file.absolutePath, targetMaxDim = 136) ?: return@withContext null
                 val copied = sampled.copy(Bitmap.Config.ARGB_8888, true)
                 val working = if (copied != null) {
                     if (copied !== sampled) {
@@ -49,7 +58,6 @@ object BlurredArtworkCache {
                 }
 
                 if (radius >= 1 && working.isMutable) {
-                    // 3 passes of box blur approximate a smooth Gaussian blur with no edge dark seams
                     val passRadius = (radius * 0.72f).roundToInt().coerceAtLeast(1)
                     fastBoxBlur(working, passRadius)
                     fastBoxBlur(working, passRadius)
@@ -85,10 +93,32 @@ object BlurredArtworkCache {
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
         val raw = BitmapFactory.decodeFile(path, decodeOpts) ?: return null
+        return scaleDownIfNeeded(raw, targetMaxDim)
+    }
 
+    private fun decodeSmallBitmapFromBytes(bytes: ByteArray, targetMaxDim: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+        var inSampleSize = 1
+        while ((bounds.outWidth / inSampleSize) > targetMaxDim * 2 ||
+            (bounds.outHeight / inSampleSize) > targetMaxDim * 2
+        ) {
+            inSampleSize *= 2
+        }
+
+        val decodeOpts = BitmapFactory.Options().apply {
+            this.inSampleSize = inSampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts) ?: return null
+        return scaleDownIfNeeded(raw, targetMaxDim)
+    }
+
+    private fun scaleDownIfNeeded(raw: Bitmap, targetMaxDim: Int): Bitmap {
         val maxCurrent = maxOf(raw.width, raw.height)
         if (maxCurrent <= targetMaxDim) return raw
-
         val scale = targetMaxDim.toFloat() / maxCurrent.toFloat()
         val dstW = (raw.width * scale).roundToInt().coerceAtLeast(1)
         val dstH = (raw.height * scale).roundToInt().coerceAtLeast(1)
@@ -111,7 +141,6 @@ object BlurredArtworkCache {
 
         val window = radius * 2 + 1
 
-        // Horizontal pass with edge clamping
         for (y in 0 until h) {
             val rowOffset = y * w
             var rSum = 0
@@ -141,7 +170,6 @@ object BlurredArtworkCache {
             }
         }
 
-        // Vertical pass with edge clamping
         for (x in 0 until w) {
             var rSum = 0
             var gSum = 0

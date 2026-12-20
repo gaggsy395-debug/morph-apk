@@ -3,6 +3,7 @@ package com.example.data.collections
 import com.example.data.local.CollectionDao
 import com.example.data.local.CollectionEntity
 import com.example.data.local.SongDao
+import com.example.data.local.StreamingDao
 import com.example.domain.models.MusicCollection
 import com.example.domain.models.Song
 import kotlinx.coroutines.Dispatchers
@@ -13,14 +14,21 @@ import java.util.UUID
 
 class CollectionRepository(
     private val collectionDao: CollectionDao,
-    private val songDao: SongDao
+    private val songDao: SongDao,
+    private val streamingDao: StreamingDao? = null
 ) {
+    private val remoteTracksFlow = streamingDao?.observeAllRemoteTracks()
+        ?: kotlinx.coroutines.flow.flowOf(emptyList())
+
     val collections: Flow<List<MusicCollection>> = combine(
         collectionDao.observeCollections(),
         collectionDao.observeAllCrossRefs(),
-        songDao.observeAllSongs()
-    ) { entities, crossRefs, songEntities ->
-        val songsById = songEntities.associate { it.id to it.toDomain() }
+        songDao.observeAllSongs(),
+        remoteTracksFlow
+    ) { entities, crossRefs, songEntities, remoteEntities ->
+        val songsById = LinkedHashMap<String, Song>(songEntities.size + remoteEntities.size)
+        songEntities.forEach { songsById[it.id] = it.toDomain() }
+        remoteEntities.forEach { songsById.putIfAbsent(it.trackId, it.toDomain()) }
         val refsByCollection = crossRefs.groupBy { it.collectionId }
 
         entities.map { entity ->

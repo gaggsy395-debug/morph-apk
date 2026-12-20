@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.sharp.Pause
 import androidx.compose.material.icons.sharp.PlayArrow
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -55,7 +56,8 @@ fun GlassPlayPauseButton(
     isPlaying: Boolean,
     theme: ThemeConfig,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isBuffering: Boolean = false
 ) {
     val view = LocalView.current
     val controls = theme.playbackControls
@@ -169,17 +171,26 @@ fun GlassPlayPauseButton(
                 }
         ) {
             Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                Crossfade(
-                    targetState = isPlaying,
-                    animationSpec = tween(durationMillis = if (theme.behavior.reducedMotion) 60 else 160),
-                    label = "play_pause_icon"
-                ) { playing ->
-                    Icon(
-                        imageVector = if (playing) pauseIcon else playIcon,
-                        contentDescription = stringResource(if (playing) R.string.pause_cd else R.string.play_cd),
-                        tint = colors.primaryTextColor,
-                        modifier = Modifier.size((controls.playButtonSizeDp * 0.43f).dp)
+                if (isBuffering) {
+                    CircularProgressIndicator(
+                        color = colors.activeAccentColor,
+                        trackColor = colors.glassHighlightColor.copy(alpha = 0.14f),
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size((controls.playButtonSizeDp * 0.44f).dp)
                     )
+                } else {
+                    Crossfade(
+                        targetState = isPlaying,
+                        animationSpec = tween(durationMillis = if (theme.behavior.reducedMotion) 60 else 160),
+                        label = "play_pause_icon"
+                    ) { playing ->
+                        Icon(
+                            imageVector = if (playing) pauseIcon else playIcon,
+                            contentDescription = stringResource(if (playing) R.string.pause_cd else R.string.play_cd),
+                            tint = colors.primaryTextColor,
+                            modifier = Modifier.size((controls.playButtonSizeDp * 0.43f).dp)
+                        )
+                    }
                 }
             }
         }

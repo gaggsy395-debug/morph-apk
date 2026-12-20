@@ -356,7 +356,11 @@ fun ThemedCollectionEditorDialog(
                                 val checked = song.id in selectedIds
                                 val context = LocalContext.current
                                 val artReq = remember(song.artworkPath) {
-                                    song.artworkPath?.let { ImageRequest.Builder(context).data(File(it)).build() }
+                                    song.artworkPath?.let { path ->
+                                        com.example.core.utilities.ArtworkHelper.toCoilModel(path)?.let { model ->
+                                            ImageRequest.Builder(context).data(model).build()
+                                        }
+                                    }
                                 }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,

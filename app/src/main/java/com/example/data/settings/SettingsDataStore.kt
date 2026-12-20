@@ -10,8 +10,10 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.domain.models.AudioQuality
 import com.example.domain.models.RepeatMode
 import com.example.domain.models.ShuffleMode
+import com.example.domain.models.StreamingPreferences
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -66,6 +68,14 @@ class SettingsDataStore(private val context: Context) {
         val ECHO_SHOW_SMART_COLLECTIONS = booleanPreferencesKey("echo_show_smart_collections")
         val ECHO_HINT_DISMISSED = booleanPreferencesKey("echo_hint_dismissed")
         val COLLECTIONS_HINT_DISMISSED = booleanPreferencesKey("collections_hint_dismissed")
+
+        val AUDIUS_ENABLED = booleanPreferencesKey("audius_enabled")
+        val SUBSONIC_ENABLED = booleanPreferencesKey("subsonic_enabled")
+        val SUBSONIC_DISPLAY_NAME = stringPreferencesKey("subsonic_display_name")
+        val AUDIO_QUALITY = intPreferencesKey("audio_quality")
+        val WIFI_ONLY_STREAMING = booleanPreferencesKey("wifi_only_streaming")
+        val SHOW_DISCOVERY_SUGGESTIONS = booleanPreferencesKey("show_discovery_suggestions")
+        val RADIO_ENABLED = booleanPreferencesKey("radio_enabled")
     }
 
     val sourcePrefs: Flow<StoredSourcePrefs> = context.morphDataStore.data.map { prefs ->
@@ -104,6 +114,19 @@ class SettingsDataStore(private val context: Context) {
             showSmartCollections = prefs[Keys.ECHO_SHOW_SMART_COLLECTIONS] ?: false,
             echoHintDismissed = prefs[Keys.ECHO_HINT_DISMISSED] ?: false,
             collectionsHintDismissed = prefs[Keys.COLLECTIONS_HINT_DISMISSED] ?: false
+        )
+    }
+
+    val streamingPrefs: Flow<StreamingPreferences> = context.morphDataStore.data.map { prefs ->
+        val qualityOrdinal = prefs[Keys.AUDIO_QUALITY] ?: AudioQuality.HIGH.ordinal
+        StreamingPreferences(
+            audiusEnabled = prefs[Keys.AUDIUS_ENABLED] ?: true,
+            subsonicEnabled = prefs[Keys.SUBSONIC_ENABLED] ?: false,
+            subsonicDisplayName = prefs[Keys.SUBSONIC_DISPLAY_NAME].orEmpty().ifBlank { "Personal server" },
+            audioQuality = AudioQuality.entries.getOrElse(qualityOrdinal) { AudioQuality.HIGH },
+            wifiOnlyStreaming = prefs[Keys.WIFI_ONLY_STREAMING] ?: false,
+            showDiscoverySuggestions = prefs[Keys.SHOW_DISCOVERY_SUGGESTIONS] ?: true,
+            radioEnabled = prefs[Keys.RADIO_ENABLED] ?: false
         )
     }
 
@@ -230,6 +253,45 @@ class SettingsDataStore(private val context: Context) {
     suspend fun dismissCollectionsHint() {
         context.morphDataStore.edit { prefs ->
             prefs[Keys.COLLECTIONS_HINT_DISMISSED] = true
+        }
+    }
+
+    suspend fun setAudiusEnabled(enabled: Boolean) {
+        context.morphDataStore.edit { prefs ->
+            prefs[Keys.AUDIUS_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setSubsonicEnabled(enabled: Boolean, displayName: String? = null) {
+        context.morphDataStore.edit { prefs ->
+            prefs[Keys.SUBSONIC_ENABLED] = enabled
+            if (!displayName.isNullOrBlank()) {
+                prefs[Keys.SUBSONIC_DISPLAY_NAME] = displayName.trim()
+            }
+        }
+    }
+
+    suspend fun setAudioQuality(quality: AudioQuality) {
+        context.morphDataStore.edit { prefs ->
+            prefs[Keys.AUDIO_QUALITY] = quality.ordinal
+        }
+    }
+
+    suspend fun setWifiOnlyStreaming(enabled: Boolean) {
+        context.morphDataStore.edit { prefs ->
+            prefs[Keys.WIFI_ONLY_STREAMING] = enabled
+        }
+    }
+
+    suspend fun setShowDiscoverySuggestions(enabled: Boolean) {
+        context.morphDataStore.edit { prefs ->
+            prefs[Keys.SHOW_DISCOVERY_SUGGESTIONS] = enabled
+        }
+    }
+
+    suspend fun setRadioEnabled(enabled: Boolean) {
+        context.morphDataStore.edit { prefs ->
+            prefs[Keys.RADIO_ENABLED] = enabled
         }
     }
 }

@@ -10,11 +10,14 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.example.core.security.UrlValidator
 import com.example.data.settings.SettingsDataStore
 import com.example.data.settings.StoredPlaybackPrefs
+import com.example.domain.models.AudioQuality
 import com.example.domain.models.PlaybackState
 import com.example.domain.models.RepeatMode
 import com.example.domain.models.ShuffleMode
@@ -40,7 +43,9 @@ import java.io.File
 
 class MorphPlaybackController(
     private val context: Context,
-    private val settingsDataStore: SettingsDataStore
+    private val settingsDataStore: SettingsDataStore,
+    private val errorResolver: () -> String? = { null },
+    private val onRadioAppendNeeded: ((Song) -> Unit)? = null
 ) {
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
         Log.e("MorphPlaybackController", "Unhandled playback controller error", throwable)
@@ -114,14 +119,42 @@ class MorphPlaybackController(
             if (_playbackState.value.shuffleMode == ShuffleMode.MAGIC_SHUFFLE) {
                 handleMagicTransitionIfNeeded(mediaItem?.mediaId)
             }
+            _playbackState.update { it.copy(playbackError = null) }
             syncStateFromPlayer()
             persistCurrentState()
+            maybeRequestMoreRadioTracks()
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (!isApplyingQueueToPlayer) {
+                val buffering = playbackState == Player.STATE_BUFFERING
+                _playbackState.update {
+                    it.copy(
+                        isBuffering = buffering,
+                        playbackError = if (playbackState == Player.STATE_READY) null else it.playbackError
+                    )
+                }
                 syncStateFromPlayer()
             }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            Log.w("MorphPlaybackController", "Playback error: ${error.errorCodeName}", error)
+            val currentSong = _playbackState.value.currentSong
+            val friendly = errorResolver()?.takeIf { it.isNotBlank() }
+                ?: if (currentSong?.isRemote == true) {
+                    "Could not stream this track right now. Tap retry."
+                } else {
+                    "Could not play this audio file."
+                }
+            _playbackState.update {
+                it.copy(
+                    isPlaying = false,
+                    isBuffering = false,
+                    playbackError = friendly
+                )
+            }
+            AudioSpectrumBus.clear()
         }
 
         override fun onRepeatModeChanged(repeatMode: Int) {
@@ -1039,6 +1072,7 @@ class MorphPlaybackController(
                 currentSong = song,
                 currentQueueIndex = idx,
                 isPlaying = controller.isPlaying,
+                isBuffering = controller.playbackState == Player.STATE_BUFFERING,
                 positionMs = effectivePosition,
                 durationMs = duration.coerceAtLeast(0L)
             )
@@ -1151,14 +1185,131 @@ class MorphPlaybackController(
         mediaController = null
     }
 
+    fun clearPlaybackError() {
+        _playbackState.update { it.copy(playbackError = null) }
+    }
+
+    fun retryCurrentTrack() {
+        val controller = mediaController ?: return
+        val song = _playbackState.value.currentSong ?: return
+        _playbackState.update { it.copy(playbackError = null, isBuffering = true) }
+        val resumePos = _playbackState.value.positionMs.coerceAtLeast(0L)
+        val idx = _queue.value.indexOfFirst { it.id == song.id }
+        if (idx in _queue.value.indices) {
+            controller.seekTo(idx, resumePos)
+            controller.prepare()
+            controller.play()
+        } else {
+            playFromCollection(
+                collectionId = activePlaybackCollectionId,
+                collectionName = activePlaybackCollectionName,
+                songs = listOf(song),
+                startIndex = 0,
+                persistCollectionId = false
+            )
+        }
+    }
+
+    fun addToQueue(song: Song) {
+        val controller = mediaController ?: return
+        if (controller.mediaItemCount == 0 || _queue.value.isEmpty()) {
+            playFromCollection(
+                collectionId = null,
+                collectionName = null,
+                songs = listOf(song),
+                startIndex = 0,
+                persistCollectionId = false
+            )
+            return
+        }
+        isApplyingQueueToPlayer = true
+        try {
+            controller.addMediaItem(songToMediaItem(song))
+        } finally {
+            isApplyingQueueToPlayer = false
+        }
+        _queue.value = _queue.value + song
+        syncStateFromPlayer()
+    }
+
+    fun setRadioEnabled(enabled: Boolean) {
+        _playbackState.update {
+            it.copy(
+                isRadioEnabled = enabled,
+                radioSeedTitle = if (enabled) it.radioSeedTitle ?: it.currentSong?.title else null
+            )
+        }
+    }
+
+    fun setAudioQuality(quality: AudioQuality) {
+        _playbackState.update { it.copy(audioQuality = quality) }
+    }
+
+    fun startRadio(seed: Song, relatedTracks: List<Song>) {
+        val combined = buildList {
+            add(seed)
+            relatedTracks.filter { it.id != seed.id }.forEach { add(it) }
+        }.distinctBy { it.id }
+        _playbackState.update {
+            it.copy(
+                isRadioEnabled = true,
+                radioSeedTitle = seed.title,
+                playbackError = null
+            )
+        }
+        playFromCollection(
+            collectionId = "morph_radio:${seed.id}",
+            collectionName = "Radio · ${seed.title}",
+            songs = combined,
+            startIndex = 0,
+            shuffleOverride = ShuffleMode.OFF,
+            persistCollectionId = false
+        )
+    }
+
+    fun appendRadioTracks(tracks: List<Song>) {
+        val controller = mediaController ?: return
+        val existingIds = _queue.value.mapTo(HashSet()) { it.id }
+        val fresh = tracks.filter { it.id !in existingIds }
+        if (fresh.isEmpty()) return
+        isApplyingQueueToPlayer = true
+        try {
+            controller.addMediaItems(fresh.map { songToMediaItem(it) })
+        } finally {
+            isApplyingQueueToPlayer = false
+        }
+        _queue.value = _queue.value + fresh
+        isolatedCollectionSongs = _queue.value
+    }
+
+    private fun maybeRequestMoreRadioTracks() {
+        val state = _playbackState.value
+        if (!state.isRadioEnabled) return
+        val queue = _queue.value
+        if (queue.isEmpty()) return
+        val remaining = queue.lastIndex - state.currentQueueIndex
+        if (remaining <= 1) {
+            state.currentSong?.let { onRadioAppendNeeded?.invoke(it) }
+        }
+    }
+
     private fun songToMediaItem(song: Song): MediaItem {
         val artworkUri = song.artworkPath
             ?.takeIf { it.isNotBlank() }
-            ?.let { File(it) }
-            ?.takeIf { it.exists() }
-            ?.let { Uri.fromFile(it) }
+            ?.let { path ->
+                if (UrlValidator.isHttpOrHttps(path)) {
+                    if (UrlValidator.isValidRemoteArtworkUrl(path, allowHttp = song.providerId.startsWith("subsonic"))) {
+                        Uri.parse(path)
+                    } else null
+                } else {
+                    File(path).takeIf { it.exists() }?.let { Uri.fromFile(it) }
+                }
+            }
         val extras = Bundle().apply {
             putLong(EchoListeningTracker.EXTRA_TRACK_DURATION_MS, song.durationMs)
+            putString(EchoListeningTracker.EXTRA_PROVIDER_ID, song.providerId)
+            putString(EchoListeningTracker.EXTRA_SOURCE_TYPE, song.sourceType.id)
+            putBoolean(EchoListeningTracker.EXTRA_ANALYTICS_ALLOWED, song.supportsAnalytics)
             activePlaybackCollectionId?.let { putString(EchoListeningTracker.EXTRA_COLLECTION_ID, it) }
             activePlaybackCollectionName?.let { putString(EchoListeningTracker.EXTRA_COLLECTION_NAME, it) }
         }

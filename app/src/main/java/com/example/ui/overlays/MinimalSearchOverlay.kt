@@ -12,6 +12,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,6 +33,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -39,12 +41,16 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -78,14 +84,17 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.core.design.MorphFonts
+import com.example.core.utilities.ArtworkHelper
 import com.example.core.utilities.HapticHelper
 import com.example.core.utilities.TimeFormatter
+import com.example.domain.models.AlbumSummary
+import com.example.domain.models.ArtistSummary
+import com.example.domain.models.SearchSourceFilter
 import com.example.domain.models.Song
 import com.example.domain.models.ThemeConfig
 import com.example.ui.effects.ProceduralArtwork
 import com.example.ui.effects.floatingGlassShadow
 import kotlinx.coroutines.delay
-import java.io.File
 
 @Composable
 fun MinimalSearchOverlay(
@@ -96,9 +105,25 @@ fun MinimalSearchOverlay(
     playingSongId: String?,
     favoriteSongIds: Set<String> = emptySet(),
     favoritesOnly: Boolean = false,
+    sourceFilter: SearchSourceFilter = SearchSourceFilter.ALL,
+    isSearchingOnline: Boolean = false,
+    onlineErrorMessage: String? = null,
+    hasMoreOnline: Boolean = false,
+    recentSearches: List<String> = emptyList(),
+    trendingTracks: List<Song> = emptyList(),
+    artistResults: List<ArtistSummary> = emptyList(),
+    albumResults: List<AlbumSummary> = emptyList(),
+    showDiscoverySuggestions: Boolean = true,
     theme: ThemeConfig,
     onQueryChanged: (String) -> Unit,
+    onSubmitSearch: (String) -> Unit = {},
+    onSourceFilterChanged: (SearchSourceFilter) -> Unit = {},
     onFavoritesFilterChanged: (Boolean) -> Unit = {},
+    onRetryOnlineSearch: () -> Unit = {},
+    onLoadMoreOnline: () -> Unit = {},
+    onRemoveRecentSearch: (String) -> Unit = {},
+    onOpenArtist: (ArtistSummary) -> Unit = {},
+    onOpenAlbum: (AlbumSummary) -> Unit = {},
     onToggleFavorite: (String) -> Unit = {},
     onOpenSongMenu: (Song) -> Unit = {},
     onSelectSong: (Song) -> Unit,
@@ -139,7 +164,7 @@ fun MinimalSearchOverlay(
             contentAlignment = Alignment.TopCenter,
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.46f))
+                .background(Color.Black.copy(alpha = 0.48f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -188,12 +213,20 @@ fun MinimalSearchOverlay(
                             .fillMaxWidth()
                             .padding(start = 16.dp, end = 6.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = null,
-                            tint = colors.activeAccentColor,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        if (isSearchingOnline) {
+                            CircularProgressIndicator(
+                                color = colors.activeAccentColor,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = colors.activeAccentColor,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
 
                         Spacer(modifier = Modifier.width(10.dp))
 
@@ -203,7 +236,7 @@ fun MinimalSearchOverlay(
                         ) {
                             if (query.isEmpty()) {
                                 Text(
-                                    text = stringResource(R.string.search_placeholder),
+                                    text = "Search songs, artists, online…",
                                     fontFamily = fontFamily,
                                     fontSize = 14.sp,
                                     color = colors.secondaryTextColor.copy(alpha = 0.75f),
@@ -225,13 +258,8 @@ fun MinimalSearchOverlay(
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                                 keyboardActions = KeyboardActions(
                                     onSearch = {
-                                        val top = results.firstOrNull()
-                                        if (top != null) {
-                                            focusManager.clearFocus()
-                                            onSelectSong(top)
-                                        } else {
-                                            focusManager.clearFocus()
-                                        }
+                                        onSubmitSearch(query)
+                                        focusManager.clearFocus()
                                     }
                                 ),
                                 modifier = Modifier
@@ -284,7 +312,7 @@ fun MinimalSearchOverlay(
                 // 2. Translucent Results Card
                 Surface(
                     shape = RoundedCornerShape(22.dp),
-                    color = colors.midnightNavyColor.copy(alpha = 0.88f),
+                    color = colors.midnightNavyColor.copy(alpha = 0.90f),
                     border = BorderStroke(
                         width = 0.85.dp,
                         brush = Brush.verticalGradient(
@@ -294,7 +322,7 @@ fun MinimalSearchOverlay(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 380.dp)
+                        .heightIn(max = 470.dp)
                         .floatingGlassShadow(
                             cornerRadius = 22.dp,
                             shadowIntensity = 0.72f,
@@ -302,129 +330,286 @@ fun MinimalSearchOverlay(
                             backgroundColor = colors.deepBackgroundColor
                         )
                 ) {
-                    if (totalLibraryCount == 0) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        // Filter pills: All | On device | Online | Favorites
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 24.dp, vertical = 28.dp)
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.FolderOpen,
-                                contentDescription = null,
-                                tint = colors.activeAccentColor.copy(alpha = 0.85f),
-                                modifier = Modifier.size(26.dp)
+                            SearchSourceFilter.entries.forEach { filter ->
+                                SearchFilterPill(
+                                    label = filter.label,
+                                    selected = sourceFilter == filter && !favoritesOnly,
+                                    theme = theme,
+                                    onClick = {
+                                        onFavoritesFilterChanged(false)
+                                        onSourceFilterChanged(filter)
+                                    },
+                                    modifier = Modifier.testTag("search_filter_${filter.name.lowercase()}")
+                                )
+                            }
+                            SearchFilterPill(
+                                label = "Favorites",
+                                selected = favoritesOnly,
+                                theme = theme,
+                                showHeart = true,
+                                onClick = { onFavoritesFilterChanged(!favoritesOnly) },
+                                modifier = Modifier.testTag("search_filter_favorites")
                             )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text(
-                                text = stringResource(R.string.search_empty_library),
-                                fontFamily = MorphFonts.PlusJakartaSans,
-                                fontSize = 13.sp,
-                                color = colors.secondaryTextColor
-                            )
-                            Spacer(modifier = Modifier.height(14.dp))
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = colors.activeAccentColor.copy(alpha = 0.18f),
-                                border = BorderStroke(0.75.dp, colors.activeAccentColor.copy(alpha = 0.45f)),
+                        }
+
+                        HorizontalDivider(
+                            thickness = 0.6.dp,
+                            color = colors.glassHighlightColor.copy(alpha = 0.10f)
+                        )
+
+                        if (!onlineErrorMessage.isNullOrBlank() && sourceFilter != SearchSourceFilter.LOCAL) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable {
-                                        onDismiss()
-                                        onChooseFolder()
-                                    }
+                                    .fillMaxWidth()
+                                    .background(Color(0xFFFF7182).copy(alpha = 0.08f))
+                                    .padding(horizontal = 14.dp, vertical = 8.dp)
                             ) {
                                 Text(
-                                    text = stringResource(R.string.empty_state_action),
+                                    text = onlineErrorMessage,
                                     fontFamily = MorphFonts.PlusJakartaSans,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 12.sp,
+                                    fontSize = 11.5.sp,
+                                    color = colors.secondaryTextColor,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Retry",
+                                    fontFamily = MorphFonts.PlusJakartaSans,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 11.5.sp,
                                     color = colors.activeAccentColor,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable(onClick = onRetryOnlineSearch)
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                             }
                         }
-                    } else {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            val headerLabel = if (query.isBlank()) {
-                                if (favoritesOnly) "FAVORITES (${results.size})" else "ALL TRACKS (${results.size})"
-                            } else {
-                                "${results.size} RESULT${if (results.size == 1) "" else "S"}"
-                            }
-                            Row(
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
+
+                        val showingEmptyQueryDiscovery = query.isBlank() && !favoritesOnly &&
+                            (sourceFilter == SearchSourceFilter.ONLINE || totalLibraryCount == 0 || recentSearches.isNotEmpty() || trendingTracks.isNotEmpty())
+
+                        if (totalLibraryCount == 0 && query.isBlank() && sourceFilter == SearchSourceFilter.LOCAL) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 6.dp)
+                                    .padding(horizontal = 24.dp, vertical = 28.dp)
                             ) {
-                                Text(
-                                    text = headerLabel,
-                                    fontFamily = MorphFonts.SpaceGrotesk,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 10.sp,
-                                    letterSpacing = 1.1.sp,
-                                    color = colors.mutedTextColor
+                                Icon(
+                                    imageVector = Icons.Outlined.FolderOpen,
+                                    contentDescription = null,
+                                    tint = colors.activeAccentColor.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(26.dp)
                                 )
-
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    SearchFilterPill(
-                                        label = "All",
-                                        selected = !favoritesOnly,
-                                        theme = theme,
-                                        onClick = { onFavoritesFilterChanged(false) },
-                                        modifier = Modifier.testTag("search_filter_all")
-                                    )
-                                    SearchFilterPill(
-                                        label = "Favorites",
-                                        selected = favoritesOnly,
-                                        theme = theme,
-                                        showHeart = true,
-                                        onClick = { onFavoritesFilterChanged(true) },
-                                        modifier = Modifier.testTag("search_filter_favorites")
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    text = stringResource(R.string.search_empty_library),
+                                    fontFamily = MorphFonts.PlusJakartaSans,
+                                    fontSize = 13.sp,
+                                    color = colors.secondaryTextColor
+                                )
+                                Spacer(modifier = Modifier.height(14.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = colors.activeAccentColor.copy(alpha = 0.18f),
+                                    border = BorderStroke(0.75.dp, colors.activeAccentColor.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable {
+                                            onDismiss()
+                                            onChooseFolder()
+                                        }
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.empty_state_action),
+                                        fontFamily = MorphFonts.PlusJakartaSans,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 12.sp,
+                                        color = colors.activeAccentColor,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
                                     )
                                 }
                             }
-                            HorizontalDivider(
-                                thickness = 0.6.dp,
-                                color = colors.glassHighlightColor.copy(alpha = 0.10f)
-                            )
-
-                            if (results.isEmpty()) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 24.dp, vertical = 28.dp)
-                                ) {
-                                    Text(
-                                        text = stringResource(
-                                            if (favoritesOnly && query.isBlank()) {
-                                                R.string.favorites_empty_subtitle
-                                            } else {
-                                                R.string.search_no_matches
+                        } else {
+                            LazyColumn(
+                                contentPadding = PaddingValues(vertical = 6.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                // Recent searches when query is empty
+                                if (query.isBlank() && recentSearches.isNotEmpty() && !favoritesOnly) {
+                                    item(key = "recent_header") {
+                                        SectionHeaderLabel("RECENT SEARCHES", theme)
+                                    }
+                                    item(key = "recent_chips") {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState())
+                                                .padding(horizontal = 14.dp, vertical = 4.dp)
+                                        ) {
+                                            recentSearches.take(8).forEach { recent ->
+                                                Surface(
+                                                    shape = RoundedCornerShape(50),
+                                                    color = colors.secondaryNavyColor.copy(alpha = 0.56f),
+                                                    border = BorderStroke(0.6.dp, colors.glassHighlightColor.copy(alpha = 0.14f)),
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(50))
+                                                        .clickable {
+                                                            onQueryChanged(recent)
+                                                            onSubmitSearch(recent)
+                                                        }
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
+                                                    ) {
+                                                        Icon(Icons.Rounded.History, null, tint = colors.mutedTextColor, modifier = Modifier.size(13.dp))
+                                                        Spacer(modifier = Modifier.width(5.dp))
+                                                        Text(
+                                                            text = recent,
+                                                            fontFamily = MorphFonts.PlusJakartaSans,
+                                                            fontSize = 11.5.sp,
+                                                            color = colors.primaryTextColor,
+                                                            maxLines = 1
+                                                        )
+                                                        Spacer(modifier = Modifier.width(4.dp))
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Close,
+                                                            contentDescription = "Remove search",
+                                                            tint = colors.mutedTextColor,
+                                                            modifier = Modifier
+                                                                .size(13.dp)
+                                                                .clickable { onRemoveRecentSearch(recent) }
+                                                        )
+                                                    }
+                                                }
                                             }
-                                        ),
-                                        fontFamily = MorphFonts.PlusJakartaSans,
-                                        fontSize = 13.sp,
-                                        color = colors.secondaryTextColor
-                                    )
+                                        }
+                                    }
                                 }
-                            } else {
-                                LazyColumn(
-                                    contentPadding = PaddingValues(vertical = 6.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    items(
-                                        items = results,
-                                        key = { it.id }
-                                    ) { song ->
+
+                                // Artist quick matches when searching
+                                if (query.isNotBlank() && artistResults.isNotEmpty() && !favoritesOnly) {
+                                    item(key = "artists_header") {
+                                        SectionHeaderLabel("ARTISTS", theme)
+                                    }
+                                    item(key = "artists_row") {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState())
+                                                .padding(horizontal = 14.dp, vertical = 4.dp)
+                                        ) {
+                                            artistResults.take(6).forEach { artist ->
+                                                Surface(
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    color = colors.secondaryNavyColor.copy(alpha = 0.50f),
+                                                    border = BorderStroke(0.6.dp, colors.glassHighlightColor.copy(alpha = 0.14f)),
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(14.dp))
+                                                        .clickable { onOpenArtist(artist) }
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                                    ) {
+                                                        Box(
+                                                            contentAlignment = Alignment.Center,
+                                                            modifier = Modifier.size(26.dp).clip(CircleShape).background(colors.deepBackgroundColor)
+                                                        ) {
+                                                            val model = ArtworkHelper.toCoilModel(artist.artworkUrl)
+                                                            if (model != null) {
+                                                                AsyncImage(model, artist.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                                            } else {
+                                                                Icon(Icons.Rounded.Person, null, tint = colors.activeAccentColor, modifier = Modifier.size(15.dp))
+                                                            }
+                                                        }
+                                                        Spacer(modifier = Modifier.width(7.dp))
+                                                        Text(
+                                                            text = artist.name,
+                                                            fontFamily = MorphFonts.PlusJakartaSans,
+                                                            fontWeight = FontWeight.Medium,
+                                                            fontSize = 12.sp,
+                                                            color = colors.primaryTextColor,
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Album quick matches when searching
+                                if (query.isNotBlank() && albumResults.isNotEmpty() && !favoritesOnly) {
+                                    item(key = "albums_header") {
+                                        SectionHeaderLabel("ALBUMS", theme)
+                                    }
+                                    item(key = "albums_row") {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState())
+                                                .padding(horizontal = 14.dp, vertical = 4.dp)
+                                        ) {
+                                            albumResults.take(6).forEach { album ->
+                                                Surface(
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    color = colors.secondaryNavyColor.copy(alpha = 0.50f),
+                                                    border = BorderStroke(0.6.dp, colors.glassHighlightColor.copy(alpha = 0.14f)),
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(14.dp))
+                                                        .clickable { onOpenAlbum(album) }
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                                    ) {
+                                                        Icon(Icons.Rounded.Album, null, tint = colors.activeAccentColor, modifier = Modifier.size(16.dp))
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                        Text(
+                                                            text = album.title,
+                                                            fontFamily = MorphFonts.PlusJakartaSans,
+                                                            fontWeight = FontWeight.Medium,
+                                                            fontSize = 12.sp,
+                                                            color = colors.primaryTextColor,
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Trending discovery suggestions when query is empty & allowed
+                                if (showingEmptyQueryDiscovery && showDiscoverySuggestions && trendingTracks.isNotEmpty() && sourceFilter != SearchSourceFilter.LOCAL) {
+                                    item(key = "trending_header") {
+                                        SectionHeaderLabel("DISCOVER ONLINE · AUDIUS", theme)
+                                    }
+                                    items(items = trendingTracks.take(12), key = { "trend_${it.id}" }) { song ->
                                         SearchTrackRow(
                                             song = song,
                                             isPlaying = song.id == playingSongId,
                                             isFavorite = song.id in favoriteSongIds,
+                                            showSourceTag = true,
                                             theme = theme,
                                             onToggleFavorite = { onToggleFavorite(song.id) },
                                             onOpenMenu = { onOpenSongMenu(song) },
@@ -441,6 +626,102 @@ fun MinimalSearchOverlay(
                                         )
                                     }
                                 }
+
+                                // Track results section
+                                if (results.isNotEmpty() && !(query.isBlank() && sourceFilter == SearchSourceFilter.ONLINE)) {
+                                    item(key = "tracks_header") {
+                                        val label = if (query.isBlank()) {
+                                            if (favoritesOnly) "FAVORITES (${results.size})" else "ON DEVICE (${results.size})"
+                                        } else {
+                                            "${results.size} RESULT${if (results.size == 1) "" else "S"}"
+                                        }
+                                        SectionHeaderLabel(label, theme)
+                                    }
+                                    items(
+                                        items = results,
+                                        key = { it.id }
+                                    ) { song ->
+                                        SearchTrackRow(
+                                            song = song,
+                                            isPlaying = song.id == playingSongId,
+                                            isFavorite = song.id in favoriteSongIds,
+                                            showSourceTag = sourceFilter == SearchSourceFilter.ALL || song.isRemote,
+                                            theme = theme,
+                                            onToggleFavorite = { onToggleFavorite(song.id) },
+                                            onOpenMenu = { onOpenSongMenu(song) },
+                                            onClick = {
+                                                HapticHelper.perform(
+                                                    view = view,
+                                                    enabled = theme.playbackControls.hapticEnabled,
+                                                    intensity = theme.playbackControls.hapticIntensity,
+                                                    event = HapticHelper.HapticEvent.SECONDARY_ACTION
+                                                )
+                                                focusManager.clearFocus()
+                                                if (query.isNotBlank()) onSubmitSearch(query)
+                                                onSelectSong(song)
+                                            }
+                                        )
+                                    }
+
+                                    if (hasMoreOnline && query.isNotBlank() && sourceFilter != SearchSourceFilter.LOCAL) {
+                                        item(key = "load_more") {
+                                            Surface(
+                                                shape = RoundedCornerShape(50),
+                                                color = colors.secondaryNavyColor.copy(alpha = 0.56f),
+                                                border = BorderStroke(0.7.dp, colors.glassHighlightColor.copy(alpha = 0.16f)),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                                                    .clip(RoundedCornerShape(50))
+                                                    .clickable(enabled = !isSearchingOnline, onClick = onLoadMoreOnline)
+                                            ) {
+                                                Text(
+                                                    text = if (isSearchingOnline) "Loading more…" else "Load more online results",
+                                                    fontFamily = MorphFonts.PlusJakartaSans,
+                                                    fontWeight = FontWeight.Medium,
+                                                    fontSize = 12.sp,
+                                                    color = colors.activeAccentColor,
+                                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                                    modifier = Modifier.padding(vertical = 10.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else if (query.isNotBlank() && !isSearchingOnline && results.isEmpty()) {
+                                    item(key = "no_matches") {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 24.dp, vertical = 28.dp)
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.search_no_matches),
+                                                fontFamily = MorphFonts.PlusJakartaSans,
+                                                fontSize = 13.sp,
+                                                color = colors.secondaryTextColor
+                                            )
+                                        }
+                                    }
+                                } else if (favoritesOnly && results.isEmpty()) {
+                                    item(key = "empty_favs") {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 24.dp, vertical = 28.dp)
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.favorites_empty_subtitle),
+                                                fontFamily = MorphFonts.PlusJakartaSans,
+                                                fontSize = 13.sp,
+                                                color = colors.secondaryTextColor
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -448,6 +729,19 @@ fun MinimalSearchOverlay(
             }
         }
     }
+}
+
+@Composable
+private fun SectionHeaderLabel(label: String, theme: ThemeConfig) {
+    Text(
+        text = label,
+        fontFamily = MorphFonts.SpaceGrotesk,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 10.sp,
+        letterSpacing = 1.1.sp,
+        color = theme.colors.mutedTextColor,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp)
+    )
 }
 
 @Composable
@@ -482,7 +776,7 @@ private fun SearchFilterPill(
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
         ) {
             if (showHeart) {
                 Icon(
@@ -497,7 +791,8 @@ private fun SearchFilterPill(
                 fontFamily = MorphFonts.PlusJakartaSans,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 fontSize = 11.sp,
-                color = if (selected) colors.activeAccentColor else colors.secondaryTextColor
+                color = if (selected) colors.activeAccentColor else colors.secondaryTextColor,
+                maxLines = 1
             )
         }
     }
@@ -509,6 +804,7 @@ private fun SearchTrackRow(
     song: Song,
     isPlaying: Boolean,
     isFavorite: Boolean,
+    showSourceTag: Boolean,
     theme: ThemeConfig,
     onToggleFavorite: () -> Unit,
     onOpenMenu: () -> Unit,
@@ -518,9 +814,9 @@ private fun SearchTrackRow(
     val fontFamily = MorphFonts.resolve(theme.typography.fontFamily)
     val context = LocalContext.current
     val view = LocalView.current
-    val artworkRequest = remember(song.artworkPath) {
-        song.artworkPath?.let { path ->
-            ImageRequest.Builder(context).data(File(path)).crossfade(true).build()
+    val artworkRequest = remember(song.artworkPath, song.providerId) {
+        ArtworkHelper.toCoilModel(song)?.let { model ->
+            ImageRequest.Builder(context).data(model).crossfade(true).build()
         }
     }
 
@@ -599,11 +895,14 @@ private fun SearchTrackRow(
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.height(2.dp))
-            val subtitle = if (song.album.isNotBlank() && !song.album.equals("Unknown Album", ignoreCase = true)) {
-                "${song.artist} • ${song.album}"
-            } else {
-                song.artist
-            }
+            val subtitle = buildList {
+                add(song.artist)
+                if (showSourceTag) {
+                    add(song.sourceBadgeLabel)
+                } else if (song.album.isNotBlank() && !song.album.equals("Unknown Album", ignoreCase = true)) {
+                    add(song.album)
+                }
+            }.joinToString(" · ")
             Text(
                 text = subtitle,
                 fontFamily = fontFamily,
@@ -614,7 +913,7 @@ private fun SearchTrackRow(
             )
         }
 
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(6.dp))
 
         Box(
             contentAlignment = Alignment.Center,
@@ -647,12 +946,10 @@ private fun SearchTrackRow(
             )
         }
 
-        Spacer(modifier = Modifier.width(2.dp))
-
         Text(
             text = TimeFormatter.formatDuration(song.durationMs),
             fontFamily = MorphFonts.JetBrainsMono,
-            fontSize = 11.sp,
+            fontSize = 10.5.sp,
             color = if (isPlaying) colors.activeAccentColor else colors.mutedTextColor
         )
 

@@ -30,7 +30,8 @@ data class EchoSongStat(
     val listeningMs: Long,
     val qualifiedPlays: Int,
     val isAvailable: Boolean,
-    val rank: Int
+    val rank: Int,
+    val sourceType: TrackSourceType = TrackSourceType.LOCAL
 )
 
 data class EchoArtistStat(
@@ -68,7 +69,8 @@ data class EchoHistoryItem(
     val startedAt: Long,
     val activeListeningMs: Long,
     val qualifiedPlay: Boolean,
-    val isAvailable: Boolean
+    val isAvailable: Boolean,
+    val sourceType: TrackSourceType = TrackSourceType.LOCAL
 )
 
 data class EchoHistoryDayGroup(
@@ -81,6 +83,8 @@ data class EchoHistoryDayGroup(
 data class EchoSummary(
     val period: EchoPeriod,
     val totalListeningMs: Long = 0L,
+    val localListeningMs: Long = 0L,
+    val onlineListeningMs: Long = 0L,
     val uniqueTracks: Int = 0,
     val qualifiedPlays: Int = 0,
     val uniqueArtists: Int = 0,
@@ -97,5 +101,6 @@ data class EchoSummary(
     val topAlbums: List<EchoAlbumStat> = emptyList(),
     val insights: List<EchoInsight> = emptyList(),
     val historyGroups: List<EchoHistoryDayGroup> = emptyList(),
-    val hasSufficientData: Boolean = false
+    val hasSufficientData: Boolean = false,
+    val analyticsNote: String? = null
 )

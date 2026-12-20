@@ -115,10 +115,10 @@ fun GlassSongCard(
 
     val view = LocalView.current
     val context = LocalContext.current
-    val artworkRequest = remember(song.artworkPath) {
-        song.artworkPath?.let { path ->
+    val artworkRequest = remember(song.artworkPath, song.providerId) {
+        com.example.core.utilities.ArtworkHelper.toCoilModel(song)?.let { model ->
             ImageRequest.Builder(context)
-                .data(File(path))
+                .data(model)
                 .crossfade(true)
                 .build()
         }

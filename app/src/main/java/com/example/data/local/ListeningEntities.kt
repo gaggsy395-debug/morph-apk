@@ -29,7 +29,9 @@ data class ListeningSessionEntity(
     val trackDurationMs: Long,
     val qualifiedPlay: Boolean,
     val qualifiedAt: Long?,
-    val terminationReason: String
+    val terminationReason: String,
+    val providerId: String = "local",
+    val sourceType: String = "local"
 )
 
 @Entity(

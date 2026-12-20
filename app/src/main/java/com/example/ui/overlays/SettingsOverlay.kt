@@ -107,6 +107,7 @@ fun SettingsOverlay(
     onExportTheme: () -> Unit,
     onImportTheme: () -> Unit,
     onRestoreFactoryPresets: () -> Unit,
+    musicSourcesContent: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (visible) {
@@ -294,6 +295,7 @@ fun SettingsOverlay(
                             onExportTheme = onExportTheme,
                             onImportTheme = onImportTheme,
                             onRestoreFactoryPresets = onRestoreFactoryPresets,
+                            musicSourcesContent = musicSourcesContent,
                             modifier = Modifier.weight(1f)
                         )
 

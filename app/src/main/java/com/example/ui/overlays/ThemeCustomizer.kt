@@ -101,6 +101,7 @@ fun ThemeCustomizer(
     onExportTheme: () -> Unit,
     onImportTheme: () -> Unit,
     onRestoreFactoryPresets: () -> Unit,
+    musicSourcesContent: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var activeTab by remember {
@@ -204,7 +205,8 @@ fun ThemeCustomizer(
                         onPreviewUpdate = onPreviewUpdate,
                         onChooseFolder = onChooseFolder,
                         onRescanFolder = onRescanFolder,
-                        onToggleSubfolders = onToggleSubfolders
+                        onToggleSubfolders = onToggleSubfolders,
+                        musicSourcesContent = musicSourcesContent
                     )
 
                     SettingsTab.LOOK -> LookSettingsTab(
@@ -262,7 +264,8 @@ private fun LibrarySettingsTab(
     onPreviewUpdate: ((ThemeConfig) -> ThemeConfig) -> Unit,
     onChooseFolder: () -> Unit,
     onRescanFolder: () -> Unit,
-    onToggleSubfolders: (Boolean) -> Unit
+    onToggleSubfolders: (Boolean) -> Unit,
+    musicSourcesContent: (@Composable () -> Unit)? = null
 ) {
     var showPlaybackTweaks by remember { mutableStateOf(false) }
 
@@ -279,6 +282,10 @@ private fun LibrarySettingsTab(
                 onRescan = onRescanFolder,
                 onToggleSubfolders = onToggleSubfolders
             )
+        }
+
+        if (musicSourcesContent != null) {
+            musicSourcesContent()
         }
 
         MorphSettingsCard(

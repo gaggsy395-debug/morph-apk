@@ -809,7 +809,11 @@ private fun CollectionDetailContent(
                     val isDragging = draggedIndex == index
                     val context = LocalContext.current
                     val artReq = remember(song.artworkPath) {
-                        song.artworkPath?.let { ImageRequest.Builder(context).data(File(it)).build() }
+                        song.artworkPath?.let { path ->
+                            com.example.core.utilities.ArtworkHelper.toCoilModel(path)?.let { model ->
+                                ImageRequest.Builder(context).data(model).build()
+                            }
+                        }
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1069,13 +1073,13 @@ private fun CollectionPreviewArt(
                 Column(modifier = Modifier.fillMaxSize()) {
                     Row(modifier = Modifier.weight(1f)) {
                         AsyncImage(
-                            model = ImageRequest.Builder(context).data(File(mosaicPaths[0])).build(),
+                            model = ImageRequest.Builder(context).data(com.example.core.utilities.ArtworkHelper.toCoilModel(mosaicPaths[0])).build(),
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.weight(1f).fillMaxHeight()
                         )
                         AsyncImage(
-                            model = ImageRequest.Builder(context).data(File(mosaicPaths[1])).build(),
+                            model = ImageRequest.Builder(context).data(com.example.core.utilities.ArtworkHelper.toCoilModel(mosaicPaths[1])).build(),
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.weight(1f).fillMaxHeight()
@@ -1083,13 +1087,13 @@ private fun CollectionPreviewArt(
                     }
                     Row(modifier = Modifier.weight(1f)) {
                         AsyncImage(
-                            model = ImageRequest.Builder(context).data(File(mosaicPaths[2])).build(),
+                            model = ImageRequest.Builder(context).data(com.example.core.utilities.ArtworkHelper.toCoilModel(mosaicPaths[2])).build(),
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.weight(1f).fillMaxHeight()
                         )
                         AsyncImage(
-                            model = ImageRequest.Builder(context).data(File(mosaicPaths[3])).build(),
+                            model = ImageRequest.Builder(context).data(com.example.core.utilities.ArtworkHelper.toCoilModel(mosaicPaths[3])).build(),
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.weight(1f).fillMaxHeight()
@@ -1099,7 +1103,7 @@ private fun CollectionPreviewArt(
             }
             mosaicPaths.isNotEmpty() -> {
                 AsyncImage(
-                    model = ImageRequest.Builder(context).data(File(mosaicPaths.first())).build(),
+                    model = ImageRequest.Builder(context).data(com.example.core.utilities.ArtworkHelper.toCoilModel(mosaicPaths.first())).build(),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()

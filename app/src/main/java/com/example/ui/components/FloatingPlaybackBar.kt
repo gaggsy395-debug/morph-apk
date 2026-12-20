@@ -53,6 +53,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.core.design.MorphFonts
+import com.example.core.utilities.ArtworkHelper
 import com.example.core.utilities.HapticHelper
 import com.example.core.utilities.TimeFormatter
 import com.example.domain.models.PlaybackState
@@ -60,7 +61,6 @@ import com.example.domain.models.ProgressIndicatorStyle
 import com.example.domain.models.ThemeConfig
 import com.example.ui.effects.ProceduralArtwork
 import com.example.ui.effects.floatingGlassShadow
-import java.io.File
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -91,9 +91,10 @@ fun FloatingPlaybackBar(
     } else 0f
 
     val context = LocalContext.current
-    val artRequest = remember(song?.artworkPath) {
-        song?.artworkPath?.let { path ->
-            ImageRequest.Builder(context).data(File(path)).crossfade(true).build()
+    val artRequest = remember(song?.artworkPath, song?.providerId) {
+        val model = song?.let { ArtworkHelper.toCoilModel(it) }
+        model?.let {
+            ImageRequest.Builder(context).data(it).crossfade(true).build()
         }
     }
 

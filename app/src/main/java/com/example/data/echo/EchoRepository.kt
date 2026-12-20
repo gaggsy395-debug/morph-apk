@@ -4,6 +4,7 @@ import com.example.data.local.EchoDao
 import com.example.data.local.ListeningSegmentEntity
 import com.example.data.local.ListeningSessionEntity
 import com.example.data.local.SongDao
+import com.example.data.local.StreamingDao
 import com.example.domain.models.EchoActivityBucket
 import com.example.domain.models.EchoAlbumStat
 import com.example.domain.models.EchoArtistStat
@@ -16,6 +17,7 @@ import com.example.domain.models.EchoSummary
 import com.example.domain.models.SmartCollection
 import com.example.domain.models.SmartCollectionType
 import com.example.domain.models.Song
+import com.example.domain.models.TrackSourceType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -31,7 +33,8 @@ import java.util.Locale
 
 class EchoRepository(
     private val echoDao: EchoDao,
-    private val songDao: SongDao
+    private val songDao: SongDao,
+    private val streamingDao: StreamingDao? = null
 ) {
     val hasHistoryChanges: Flow<Pair<Int, Long>> = combine(
         echoDao.observeSessionCount(),
@@ -44,7 +47,11 @@ class EchoRepository(
         val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
         val (startMs, endMs) = EchoTimeCalculator.periodBounds(period, nowMs, zone)
 
-        val songsById = songDao.getAllSongsSnapshot().associate { it.id to it.toDomain() }
+        val localSongs = songDao.getAllSongsSnapshot().map { it.toDomain() }
+        val remoteSongs = streamingDao?.getAllRemoteTracks()?.map { it.toDomain() }.orEmpty()
+        val songsById = LinkedHashMap<String, Song>(localSongs.size + remoteSongs.size)
+        localSongs.forEach { songsById[it.id] = it }
+        remoteSongs.forEach { songsById.putIfAbsent(it.id, it) }
         val rawSegments = if (period == EchoPeriod.ALL_TIME) {
             echoDao.getAllSegmentsSnapshot()
         } else {
@@ -93,13 +100,21 @@ class EchoRepository(
         val dayOfWeekMs = mutableMapOf<Int, Long>()
         val collectionMs = mutableMapOf<String, Long>()
 
+        var localListeningMs = 0L
+        var onlineListeningMs = 0L
         for (seg in clippedSegments) {
             listeningByTrack[seg.trackId] = (listeningByTrack[seg.trackId] ?: 0L) + seg.activeMs
             val session = sessionsById[seg.sessionId]
+            val srcType = TrackSourceType.fromId(session?.sourceType ?: songsById[seg.trackId]?.sourceType?.id)
+            if (srcType.isRemote) {
+                onlineListeningMs += seg.activeMs
+            } else {
+                localListeningMs += seg.activeMs
+            }
             if (session != null) {
                 trackMeta.putIfAbsent(
                     seg.trackId,
-                    TrackMeta(session.trackTitleSnapshot, session.artistSnapshot, session.albumSnapshot)
+                    TrackMeta(session.trackTitleSnapshot, session.artistSnapshot, session.albumSnapshot, srcType)
                 )
                 val colName = session.collectionNameSnapshot?.takeIf { it.isNotBlank() }
                 if (colName != null) {
@@ -116,7 +131,15 @@ class EchoRepository(
 
         for (s in qualifiedInPeriod) {
             playsByTrack[s.trackId] = (playsByTrack[s.trackId] ?: 0) + 1
-            trackMeta.putIfAbsent(s.trackId, TrackMeta(s.trackTitleSnapshot, s.artistSnapshot, s.albumSnapshot))
+            trackMeta.putIfAbsent(
+                s.trackId,
+                TrackMeta(
+                    s.trackTitleSnapshot,
+                    s.artistSnapshot,
+                    s.albumSnapshot,
+                    TrackSourceType.fromId(s.sourceType)
+                )
+            )
         }
 
         val allTrackIds = (listeningByTrack.keys + playsByTrack.keys)
@@ -126,6 +149,7 @@ class EchoRepository(
             val title = currentSong?.title ?: snap?.title ?: return@mapNotNull null
             val artist = currentSong?.artist ?: snap?.artist ?: "Unknown Artist"
             val album = currentSong?.album ?: snap?.album ?: ""
+            val srcType = currentSong?.sourceType ?: snap?.sourceType ?: TrackSourceType.LOCAL
             EchoSongStat(
                 trackId = trackId,
                 title = title,
@@ -135,7 +159,8 @@ class EchoRepository(
                 listeningMs = listeningByTrack[trackId] ?: 0L,
                 qualifiedPlays = playsByTrack[trackId] ?: 0,
                 isAvailable = currentSong != null,
-                rank = 0
+                rank = 0,
+                sourceType = srcType
             )
         }
 
@@ -250,6 +275,8 @@ class EchoRepository(
         EchoSummary(
             period = period,
             totalListeningMs = totalListeningMs,
+            localListeningMs = localListeningMs,
+            onlineListeningMs = onlineListeningMs,
             uniqueTracks = allTrackIds.size,
             qualifiedPlays = qualifiedInPeriod.size,
             uniqueArtists = artistAgg.size,
@@ -611,7 +638,8 @@ class EchoRepository(
                 startedAt = session.startedAt,
                 activeListeningMs = session.activeListeningMs,
                 qualifiedPlay = session.qualifiedPlay,
-                isAvailable = song != null
+                isAvailable = song != null,
+                sourceType = TrackSourceType.fromId(session.sourceType)
             )
             grouped.getOrPut(date) { mutableListOf() }.add(item)
             dayTotals[date] = (dayTotals[date] ?: 0L) + session.activeListeningMs
@@ -648,7 +676,12 @@ class EchoRepository(
         val zone: ZoneId
     )
 
-    private data class TrackMeta(val title: String, val artist: String, val album: String)
+    private data class TrackMeta(
+        val title: String,
+        val artist: String,
+        val album: String,
+        val sourceType: TrackSourceType = TrackSourceType.LOCAL
+    )
 
     private class MutableArtistAgg(
         val key: String,

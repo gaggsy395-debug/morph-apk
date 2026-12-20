@@ -256,6 +256,59 @@ fun EchoOverlay(
                             EchoHeroSection(summary = summary, reducedMotion = reducedMotion, theme = theme)
                         }
 
+                        if (summary.onlineListeningMs > 0L) {
+                            item(key = "echo_source_split") {
+                                val total = (summary.localListeningMs + summary.onlineListeningMs).coerceAtLeast(1L)
+                                val onlineFrac = (summary.onlineListeningMs.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                                val localPct = ((1f - onlineFrac) * 100f).toInt()
+                                val onlinePct = 100 - localPct
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "On device $localPct%",
+                                            fontFamily = MorphFonts.PlusJakartaSans,
+                                            fontSize = 11.5.sp,
+                                            color = colors.secondaryTextColor
+                                        )
+                                        Text(
+                                            text = "Online $onlinePct%",
+                                            fontFamily = MorphFonts.PlusJakartaSans,
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = 11.5.sp,
+                                            color = colors.activeAccentColor
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(5.dp)
+                                            .clip(RoundedCornerShape(50))
+                                            .background(colors.glassHighlightColor.copy(alpha = 0.14f))
+                                    ) {
+                                        if (1f - onlineFrac > 0.01f) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight((1f - onlineFrac).coerceAtLeast(0.01f))
+                                                    .fillMaxHeight()
+                                                    .background(colors.secondaryTextColor.copy(alpha = 0.52f))
+                                            )
+                                        }
+                                        if (onlineFrac > 0.01f) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(onlineFrac.coerceAtLeast(0.01f))
+                                                    .fillMaxHeight()
+                                                    .background(colors.activeAccentColor)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         // 2. Listening Activity Visualization
                         if (summary.activityBuckets.isNotEmpty()) {
                             item(key = "echo_activity") {
@@ -737,7 +790,7 @@ private fun EchoTopSongsSection(
                     ) {
                         if (hero.artworkPath != null) {
                             AsyncImage(
-                                model = ImageRequest.Builder(context).data(File(hero.artworkPath)).build(),
+                                model = ImageRequest.Builder(context).data(com.example.core.utilities.ArtworkHelper.toCoilModel(hero.artworkPath)).build(),
                                 contentDescription = hero.title,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
@@ -818,7 +871,7 @@ private fun EchoTopSongsSection(
                 ) {
                     if (stat.artworkPath != null) {
                         AsyncImage(
-                            model = ImageRequest.Builder(context).data(File(stat.artworkPath)).build(),
+                            model = ImageRequest.Builder(context).data(com.example.core.utilities.ArtworkHelper.toCoilModel(stat.artworkPath)).build(),
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
@@ -985,7 +1038,7 @@ private fun EchoArtistsSection(artists: List<EchoArtistStat>, theme: ThemeConfig
                     ) {
                         if (artist.artworkPath != null) {
                             AsyncImage(
-                                model = ImageRequest.Builder(context).data(File(artist.artworkPath)).build(),
+                                model = ImageRequest.Builder(context).data(com.example.core.utilities.ArtworkHelper.toCoilModel(artist.artworkPath)).build(),
                                 contentDescription = artist.artistName,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
@@ -1046,7 +1099,7 @@ private fun EchoAlbumsSection(albums: List<EchoAlbumStat>, theme: ThemeConfig) {
                     ) {
                         if (album.artworkPath != null) {
                             AsyncImage(
-                                model = ImageRequest.Builder(context).data(File(album.artworkPath)).build(),
+                                model = ImageRequest.Builder(context).data(com.example.core.utilities.ArtworkHelper.toCoilModel(album.artworkPath)).build(),
                                 contentDescription = album.albumName,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
@@ -1113,7 +1166,7 @@ private fun EchoHistoryRow(
         ) {
             if (item.artworkPath != null) {
                 AsyncImage(
-                    model = ImageRequest.Builder(context).data(File(item.artworkPath)).build(),
+                    model = ImageRequest.Builder(context).data(com.example.core.utilities.ArtworkHelper.toCoilModel(item.artworkPath)).build(),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()

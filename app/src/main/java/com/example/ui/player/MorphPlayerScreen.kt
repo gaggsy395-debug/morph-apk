@@ -28,10 +28,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -40,7 +43,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -48,6 +53,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.design.MorphFonts
+import com.example.core.security.UrlValidator
 import com.example.domain.models.BrowsingSource
 import com.example.domain.models.ShuffleMode
 import com.example.ui.carousel.CoverFlowCarousel
@@ -59,13 +65,17 @@ import com.example.ui.components.MorphWordmark
 import com.example.ui.components.PlaybackControls
 import com.example.ui.effects.AmbientBackground
 import com.example.ui.overlays.AddToCollectionOverlay
+import com.example.ui.overlays.AlbumDetailOverlay
+import com.example.ui.overlays.ArtistDetailOverlay
 import com.example.ui.overlays.CollectionsOverlay
 import com.example.ui.overlays.ConfirmGlassDialog
 import com.example.ui.overlays.EchoOverlay
 import com.example.ui.overlays.EditableComponentFrame
 import com.example.ui.overlays.EditableLayoutElement
 import com.example.ui.overlays.LayoutEditorOverlay
+import com.example.ui.overlays.LyricsOverlay
 import com.example.ui.overlays.MinimalSearchOverlay
+import com.example.ui.overlays.MusicSourcesAndStreamingSection
 import com.example.ui.overlays.SettingsOverlay
 import com.example.ui.overlays.SongContextMenuOverlay
 import com.example.ui.overlays.SongDetailsDialog
@@ -126,7 +136,38 @@ fun MorphPlayerScreen(
 
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val searchFavoritesOnly by viewModel.searchFavoritesOnly.collectAsStateWithLifecycle()
+    val searchSourceFilter by viewModel.searchSourceFilter.collectAsStateWithLifecycle()
+    val isSearchingOnline by viewModel.isSearchingOnline.collectAsStateWithLifecycle()
+    val onlineErrorMessage by viewModel.onlineErrorMessage.collectAsStateWithLifecycle()
+    val hasMoreOnline by viewModel.hasMoreOnline.collectAsStateWithLifecycle()
+    val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
+    val trendingTracks by viewModel.trendingTracks.collectAsStateWithLifecycle()
+    val artistResults by viewModel.artistResults.collectAsStateWithLifecycle()
+    val albumResults by viewModel.albumResults.collectAsStateWithLifecycle()
     val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
+
+    val streamingPrefs by viewModel.streamingPrefs.collectAsStateWithLifecycle()
+    val providerStatuses by viewModel.providerStatuses.collectAsStateWithLifecycle()
+    val subsonicConfig by viewModel.subsonicConfig.collectAsStateWithLifecycle()
+    val subsonicStatusMessage by viewModel.subsonicStatusMessage.collectAsStateWithLifecycle()
+    val subsonicTesting by viewModel.subsonicTesting.collectAsStateWithLifecycle()
+    val cacheUsage by viewModel.cacheUsage.collectAsStateWithLifecycle()
+
+    val artistDetailOpen by viewModel.artistDetailOpen.collectAsStateWithLifecycle()
+    val artistDetailLoading by viewModel.artistDetailLoading.collectAsStateWithLifecycle()
+    val artistDetailError by viewModel.artistDetailError.collectAsStateWithLifecycle()
+    val artistDetail by viewModel.artistDetail.collectAsStateWithLifecycle()
+
+    val albumDetailOpen by viewModel.albumDetailOpen.collectAsStateWithLifecycle()
+    val albumDetailLoading by viewModel.albumDetailLoading.collectAsStateWithLifecycle()
+    val albumDetailError by viewModel.albumDetailError.collectAsStateWithLifecycle()
+    val albumDetail by viewModel.albumDetail.collectAsStateWithLifecycle()
+
+    val lyricsOpen by viewModel.lyricsOpen.collectAsStateWithLifecycle()
+    val lyricsLoading by viewModel.lyricsLoading.collectAsStateWithLifecycle()
+    val lyricsData by viewModel.lyricsData.collectAsStateWithLifecycle()
+    val lyricsTargetSong by viewModel.lyricsTargetSong.collectAsStateWithLifecycle()
+
     val isLayoutEditorOpen by viewModel.isLayoutEditorOpen.collectAsStateWithLifecycle()
     val selectedLayoutElement by viewModel.selectedLayoutElement.collectAsStateWithLifecycle()
     val importExportStatus by viewModel.importExportStatus.collectAsStateWithLifecycle()
@@ -226,8 +267,8 @@ fun MorphPlayerScreen(
     )
 
     val anyOverlayOpen = isSettingsOpen || isSearchOpen || isLayoutEditorOpen ||
-        isCollectionsOpen || isEchoOpen || contextMenuSong != null ||
-        addToCollectionSong != null || songDetailsTarget != null ||
+        isCollectionsOpen || isEchoOpen || artistDetailOpen || albumDetailOpen || lyricsOpen ||
+        contextMenuSong != null || addToCollectionSong != null || songDetailsTarget != null ||
         collectionEditorState != null || confirmDeleteCollection != null || confirmClearEcho
 
     val playbackSourceLabel = playbackState.activePlaybackCollectionName?.takeIf { activeName ->
@@ -500,9 +541,76 @@ fun MorphPlayerScreen(
                 }
             }
 
+            // Subtle dismissible streaming/playback error pill with Retry
+            val activePlaybackError = playbackState.playbackError
+            AnimatedVisibility(
+                visible = activePlaybackError != null && !anyOverlayOpen,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(180)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 148.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = adaptedTheme.colors.midnightNavyColor.copy(alpha = 0.92f),
+                    border = BorderStroke(0.8.dp, adaptedTheme.colors.activeAccentColor.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .widthIn(max = 420.dp)
+                        .testTag("playback_error_banner")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = adaptedTheme.colors.activeAccentColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = activePlaybackError.orEmpty(),
+                            fontFamily = MorphFonts.PlusJakartaSans,
+                            fontSize = 11.5.sp,
+                            color = adaptedTheme.colors.primaryTextColor,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "Retry",
+                            fontFamily = MorphFonts.SpaceGrotesk,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.5.sp,
+                            color = adaptedTheme.colors.activeAccentColor,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = viewModel::retryPlayback)
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                                .testTag("playback_error_retry")
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Dismiss playback error",
+                            tint = adaptedTheme.colors.mutedTextColor,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(onClick = viewModel::clearPlaybackError)
+                                .padding(6.dp)
+                        )
+                    }
+                }
+            }
+
             // Subtle ephemeral mode feedback pill
             AnimatedVisibility(
-                visible = playbackModeCue != null && !anyOverlayOpen,
+                visible = playbackModeCue != null && activePlaybackError == null && !anyOverlayOpen,
                 enter = fadeIn(tween(160)),
                 exit = fadeOut(tween(240)),
                 modifier = Modifier
@@ -623,7 +731,28 @@ fun MorphPlayerScreen(
                 onImportTheme = {
                     importThemeLauncher.launch(arrayOf("application/json", "text/plain"))
                 },
-                onRestoreFactoryPresets = viewModel::restoreFactoryPresets
+                onRestoreFactoryPresets = viewModel::restoreFactoryPresets,
+                musicSourcesContent = {
+                    MusicSourcesAndStreamingSection(
+                        theme = adaptedTheme,
+                        providers = providerStatuses,
+                        streamingPrefs = streamingPrefs,
+                        subsonicConfig = subsonicConfig,
+                        subsonicStatusMessage = subsonicStatusMessage,
+                        subsonicTesting = subsonicTesting,
+                        cacheUsage = cacheUsage,
+                        onToggleAudius = viewModel::toggleAudius,
+                        onToggleSubsonic = viewModel::toggleSubsonic,
+                        onTestAndSaveSubsonic = viewModel::testAndSaveSubsonic,
+                        onDisconnectSubsonic = viewModel::disconnectSubsonic,
+                        onSelectAudioQuality = viewModel::selectAudioQuality,
+                        onToggleWifiOnly = viewModel::toggleWifiOnly,
+                        onToggleDiscoverySuggestions = viewModel::toggleDiscoverySuggestions,
+                        onToggleRadio = viewModel::toggleRadioEnabled,
+                        onClearCache = viewModel::clearCache,
+                        onClearSearchHistory = viewModel::clearSearchHistory
+                    )
+                }
             )
 
             // Layer 2: Minimal Quick-Search Overlay
@@ -635,9 +764,25 @@ fun MorphPlayerScreen(
                 playingSongId = playbackState.currentSong?.id,
                 favoriteSongIds = favoriteSongIds,
                 favoritesOnly = searchFavoritesOnly,
+                sourceFilter = searchSourceFilter,
+                isSearchingOnline = isSearchingOnline,
+                onlineErrorMessage = onlineErrorMessage,
+                hasMoreOnline = hasMoreOnline,
+                recentSearches = recentSearches,
+                trendingTracks = trendingTracks,
+                artistResults = artistResults,
+                albumResults = albumResults,
+                showDiscoverySuggestions = streamingPrefs.showDiscoverySuggestions && streamingPrefs.audiusEnabled,
                 theme = adaptedTheme,
                 onQueryChanged = viewModel::updateSearchQuery,
+                onSubmitSearch = viewModel::submitSearchQuery,
+                onSourceFilterChanged = viewModel::setSearchSourceFilter,
                 onFavoritesFilterChanged = viewModel::setSearchFavoritesOnly,
+                onRetryOnlineSearch = viewModel::retryOnlineSearch,
+                onLoadMoreOnline = viewModel::loadMoreOnlineResults,
+                onRemoveRecentSearch = viewModel::removeRecentSearch,
+                onOpenArtist = viewModel::openArtistSummary,
+                onOpenAlbum = viewModel::openAlbumSummary,
                 onToggleFavorite = viewModel::toggleFavorite,
                 onOpenSongMenu = viewModel::openSongContextMenu,
                 onSelectSong = viewModel::selectSongFromSearch,
@@ -686,6 +831,58 @@ fun MorphPlayerScreen(
                 onDismiss = viewModel::closeEcho
             )
 
+            // Layer 2: Artist & Album Detail Overlays
+            ArtistDetailOverlay(
+                visible = artistDetailOpen,
+                loading = artistDetailLoading,
+                errorMessage = artistDetailError,
+                detail = artistDetail,
+                playingSongId = playbackState.currentSong?.id,
+                theme = adaptedTheme,
+                onPlayTracks = { tracks, index, shuffle ->
+                    viewModel.playTrackListFromDetail(artistDetail?.name ?: "Artist", tracks, index, shuffle)
+                },
+                onSaveAsCollection = viewModel::saveRemoteListAsCollection,
+                onOpenAlbum = { albumId, _ ->
+                    artistDetail?.providerId?.let { pid ->
+                        viewModel.openAlbumById(pid, albumId)
+                    }
+                },
+                onOpenSongMenu = viewModel::openSongContextMenu,
+                onDismiss = viewModel::closeArtistDetail
+            )
+
+            AlbumDetailOverlay(
+                visible = albumDetailOpen,
+                loading = albumDetailLoading,
+                errorMessage = albumDetailError,
+                detail = albumDetail,
+                playingSongId = playbackState.currentSong?.id,
+                theme = adaptedTheme,
+                onPlayTracks = { tracks, index, shuffle ->
+                    viewModel.playTrackListFromDetail(albumDetail?.title ?: "Album", tracks, index, shuffle)
+                },
+                onSaveAsCollection = viewModel::saveRemoteListAsCollection,
+                onOpenSongMenu = viewModel::openSongContextMenu,
+                onDismiss = viewModel::closeAlbumDetail
+            )
+
+            // Layer 2: Synchronized Lyrics Overlay
+            LyricsOverlay(
+                visible = lyricsOpen,
+                song = lyricsTargetSong,
+                positionMs = if (playbackState.currentSong?.id == lyricsTargetSong?.id) playbackState.positionMs else 0L,
+                loading = lyricsLoading,
+                lyrics = lyricsData,
+                theme = adaptedTheme,
+                onSeekTo = { targetMs ->
+                    if (playbackState.currentSong?.id == lyricsTargetSong?.id) {
+                        viewModel.seekTo(targetMs)
+                    }
+                },
+                onDismiss = viewModel::closeLyrics
+            )
+
             // Layer 1/3: Contextual Song Menu
             SongContextMenuOverlay(
                 song = contextMenuSong,
@@ -698,6 +895,24 @@ fun MorphPlayerScreen(
                     viewModel::removeFromCurrentBrowseCollection
                 } else null,
                 onPlayNext = viewModel::playNextSong,
+                onAddToQueue = viewModel::addToQueue,
+                onStartRadio = viewModel::startRadio,
+                onViewArtist = viewModel::openArtistForSong,
+                onViewAlbum = viewModel::openAlbumForSong,
+                onViewLyrics = viewModel::openLyrics,
+                onShareSong = { song ->
+                    val safeUrl = song.shareUrl?.takeIf { UrlValidator.isSafeShareUrl(it) }
+                    if (safeUrl != null) {
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "${song.title} — ${song.artist}")
+                            putExtra(Intent.EXTRA_TEXT, "${song.title} by ${song.artist}\n$safeUrl")
+                        }
+                        runCatching {
+                            context.startActivity(Intent.createChooser(shareIntent, "Share track"))
+                        }
+                    }
+                },
                 onPlayNow = viewModel::playSongNowFromMenu,
                 onToggleFavorite = { viewModel.toggleFavorite(it.id) },
                 onViewInfo = viewModel::openSongDetails

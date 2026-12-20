@@ -134,6 +134,7 @@ fun PlaybackControls(
         GlassPlayPauseButton(
             isPlaying = playbackState.isPlaying,
             theme = theme,
+            isBuffering = playbackState.isBuffering,
             onClick = onPlayPauseClick
         )
 

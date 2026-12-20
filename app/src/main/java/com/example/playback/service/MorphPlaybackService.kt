@@ -3,22 +3,29 @@ package com.example.playback.service
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
-import android.util.Log
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.TeeAudioProcessor
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.example.MainActivity
 import com.example.MorphApplication
+import com.example.data.network.MorphHttpClient
 import com.example.playback.tracking.EchoListeningTracker
 import com.example.playback.visualizer.AudioAnalyzerSink
 import com.example.playback.visualizer.AudioSpectrumBus
@@ -31,6 +38,7 @@ class MorphPlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        val app = application as MorphApplication
 
         val analyzerSink = AudioAnalyzerSink()
         val renderersFactory = object : DefaultRenderersFactory(this) {
@@ -47,15 +55,39 @@ class MorphPlaybackService : MediaSessionService() {
             }
         }
 
+        // Hybrid data source: resolves stable provider URIs (audius://, subsonic://) on Media3's
+        // background loader thread while passing local content:// URIs through unchanged.
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent(MorphHttpClient.USER_AGENT)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(20_000)
+            .setAllowCrossProtocolRedirects(false)
+
+        val baseDataSourceFactory = DefaultDataSource.Factory(this, httpFactory)
+        val resolvingFactory = ResolvingDataSource.Factory(baseDataSourceFactory) { dataSpec: DataSpec ->
+            val rawUri = dataSpec.uri.toString()
+            if (rawUri.startsWith("audius://") || rawUri.startsWith("subsonic://")) {
+                val resolvedUrl = app.playbackSourceResolver.resolveBlocking(rawUri)
+                dataSpec.buildUpon()
+                    .setUri(Uri.parse(resolvedUrl))
+                    .build()
+            } else {
+                dataSpec
+            }
+        }
+        val mediaSourceFactory = DefaultMediaSourceFactory(this)
+            .setDataSourceFactory(resolvingFactory)
+
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
         val player = ExoPlayer.Builder(this, renderersFactory)
+            .setMediaSourceFactory(mediaSourceFactory)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
 
         player.addListener(object : Player.Listener {
@@ -81,7 +113,6 @@ class MorphPlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        val app = application as MorphApplication
         echoTracker = EchoListeningTracker(
             player = player,
             echoDao = app.database.echoDao(),

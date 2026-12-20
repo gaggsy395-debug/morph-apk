@@ -49,6 +49,9 @@ class EchoListeningTracker(
         const val EXTRA_COLLECTION_ID = "morph_collection_id"
         const val EXTRA_COLLECTION_NAME = "morph_collection_name"
         const val EXTRA_TRACK_DURATION_MS = "morph_track_duration_ms"
+        const val EXTRA_PROVIDER_ID = "morph_provider_id"
+        const val EXTRA_SOURCE_TYPE = "morph_source_type"
+        const val EXTRA_ANALYTICS_ALLOWED = "morph_analytics_allowed"
         private const val CHECKPOINT_INTERVAL_MS = 12_000L
     }
 
@@ -186,8 +189,15 @@ class EchoListeningTracker(
         if (!trackingEnabled) return
         val metadata = mediaItem.mediaMetadata
         val extras = metadata.extras
+        val analyticsAllowed = extras?.getBoolean(EXTRA_ANALYTICS_ALLOWED, true) ?: true
+        if (!analyticsAllowed) {
+            activeSession = null
+            return
+        }
         val collectionId = extras?.getString(EXTRA_COLLECTION_ID)?.takeIf { it.isNotBlank() }
         val collectionName = extras?.getString(EXTRA_COLLECTION_NAME)?.takeIf { it.isNotBlank() }
+        val providerId = extras?.getString(EXTRA_PROVIDER_ID)?.takeIf { it.isNotBlank() } ?: "local"
+        val sourceType = extras?.getString(EXTRA_SOURCE_TYPE)?.takeIf { it.isNotBlank() } ?: "local"
         val extraDur = extras?.getLong(EXTRA_TRACK_DURATION_MS, 0L) ?: 0L
         val playerDur = player.duration.takeIf { it > 0L } ?: 0L
         val durationMs = if (playerDur > 0L) playerDur else extraDur
@@ -201,6 +211,8 @@ class EchoListeningTracker(
             artist = metadata.artist?.toString()?.ifBlank { "Unknown Artist" } ?: "Unknown Artist",
             album = metadata.albumTitle?.toString().orEmpty(),
             collectionName = collectionName,
+            providerId = providerId,
+            sourceType = sourceType,
             trackDurationMs = durationMs.coerceAtLeast(0L),
             startedAtWallMs = nowWall,
             lastEndedAtWallMs = nowWall
@@ -313,7 +325,9 @@ class EchoListeningTracker(
             trackDurationMs = session.trackDurationMs,
             qualifiedPlay = session.qualifiedPlay,
             qualifiedAt = session.qualifiedAtWallMs,
-            terminationReason = session.terminationReason
+            terminationReason = session.terminationReason,
+            providerId = session.providerId,
+            sourceType = session.sourceType
         )
         val segmentCopy = session.segments.toList()
         ioScope.launch {
@@ -378,7 +392,9 @@ class EchoListeningTracker(
                     trackDurationMs = session.trackDurationMs,
                     qualifiedPlay = session.qualifiedPlay,
                     qualifiedAt = session.qualifiedAtWallMs,
-                    terminationReason = session.terminationReason
+                    terminationReason = session.terminationReason,
+                    providerId = session.providerId,
+                    sourceType = session.sourceType
                 )
                 val segmentCopy = session.segments.toList()
                 // Fire best-effort transactional snapshot before shutting down IO scope
@@ -406,6 +422,8 @@ class EchoListeningTracker(
         val artist: String,
         val album: String,
         val collectionName: String?,
+        val providerId: String,
+        val sourceType: String,
         var trackDurationMs: Long,
         val startedAtWallMs: Long,
         var lastEndedAtWallMs: Long,
