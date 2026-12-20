@@ -28,11 +28,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.OfflinePin
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -66,8 +70,10 @@ import coil.request.ImageRequest
 import com.example.R
 import com.example.core.design.MorphFonts
 import com.example.core.utilities.HapticHelper
+import com.example.domain.models.DownloadStatus
 import com.example.domain.models.Song
 import com.example.domain.models.ThemeConfig
+import com.example.domain.models.TrackDownloadState
 import com.example.ui.effects.ProceduralArtwork
 import com.example.ui.effects.floatingGlassShadow
 import kotlinx.coroutines.delay
@@ -85,8 +91,12 @@ fun GlassSongCard(
     isPlayingSong: Boolean,
     isFocused: Boolean,
     isFavorite: Boolean = false,
+    downloadState: TrackDownloadState? = null,
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit = {},
+    onDownloadClick: (() -> Unit)? = null,
+    onCancelDownloadClick: (() -> Unit)? = null,
+    onRemoveDownloadClick: (() -> Unit)? = null,
     onLongPress: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -308,6 +318,51 @@ fun GlassSongCard(
                         )
                     }
 
+                    // Quiet source/offline badge on remote cards so online vs downloaded is immediately clear
+                    if (song.isRemote || downloadState?.isDownloaded == true) {
+                        val isSavedOffline = downloadState?.isDownloaded == true
+                        val badgeLabel = if (isSavedOffline) "Offline" else song.sourceBadgeLabel
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = colors.midnightNavyColor.copy(alpha = 0.72f),
+                            border = BorderStroke(
+                                0.55.dp,
+                                if (isSavedOffline) {
+                                    colors.activeAccentColor.copy(alpha = 0.55f)
+                                } else {
+                                    colors.glassHighlightColor.copy(alpha = 0.24f)
+                                }
+                            ),
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            ) {
+                                if (isSavedOffline) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.OfflinePin,
+                                        contentDescription = null,
+                                        tint = colors.activeAccentColor,
+                                        modifier = Modifier.size(10.dp)
+                                    )
+                                }
+                                Text(
+                                    text = badgeLabel,
+                                    fontFamily = MorphFonts.SpaceGrotesk,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 8.5.sp,
+                                    letterSpacing = 0.5.sp,
+                                    color = if (isSavedOffline) colors.activeAccentColor else colors.primaryTextColor.copy(alpha = 0.9f),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
                     // Brief tactile heart bloom when favorited via card gesture
                     if (bloomAlpha.value > 0.01f) {
                         Box(
@@ -427,46 +482,125 @@ fun GlassSongCard(
                                 )
                             }
                         }
-                        if (isFocused || isFavorite) {
-                            val favCd = stringResource(
-                                if (isFavorite) R.string.favorite_remove_cd else R.string.favorite_add_cd
-                            )
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(26.dp)
-                                    .clip(CircleShape)
-                                    .clickable(
-                                        enabled = isFocused,
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                        onClick = {
-                                            HapticHelper.perform(
-                                                view = view,
-                                                enabled = theme.playbackControls.hapticEnabled,
-                                                intensity = theme.playbackControls.hapticIntensity,
-                                                event = HapticHelper.HapticEvent.SECONDARY_ACTION
-                                            )
-                                            onToggleFavorite()
-                                        }
-                                    )
-                                    .testTag(if (isFocused) "focused_card_favorite_button" else "card_favorite_${song.id}")
-                            ) {
-                                Icon(
-                                    imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                    contentDescription = favCd,
-                                    tint = if (isFavorite) {
-                                        colors.activeAccentColor
-                                    } else {
-                                        colors.secondaryTextColor.copy(alpha = 0.50f)
-                                    },
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            // Offline download button for remote online cards
+                            if (song.isRemote && isFocused && (onDownloadClick != null || onRemoveDownloadClick != null)) {
+                                val isActive = downloadState?.isActive == true
+                                val isDone = downloadState?.isDownloaded == true
+                                Box(
+                                    contentAlignment = Alignment.Center,
                                     modifier = Modifier
-                                        .size(14.5.dp)
-                                        .graphicsLayer {
-                                            scaleX = heartScale
-                                            scaleY = heartScale
+                                        .minimumInteractiveComponentSize()
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .clickable(
+                                            enabled = isFocused,
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            onClick = {
+                                                HapticHelper.perform(
+                                                    view = view,
+                                                    enabled = theme.playbackControls.hapticEnabled,
+                                                    intensity = theme.playbackControls.hapticIntensity,
+                                                    event = HapticHelper.HapticEvent.SECONDARY_ACTION
+                                                )
+                                                when {
+                                                    isActive -> onCancelDownloadClick?.invoke()
+                                                    isDone -> onRemoveDownloadClick?.invoke()
+                                                    else -> onDownloadClick?.invoke()
+                                                }
+                                            }
+                                        )
+                                        .testTag("focused_card_download_button")
+                                ) {
+                                    when {
+                                        isActive -> {
+                                            val prog = downloadState?.progress ?: 0f
+                                            if (prog > 0.03f) {
+                                                CircularProgressIndicator(
+                                                    progress = { prog.coerceIn(0f, 1f) },
+                                                    color = colors.activeAccentColor,
+                                                    trackColor = colors.glassHighlightColor.copy(alpha = 0.18f),
+                                                    strokeWidth = 1.8.dp,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            } else {
+                                                CircularProgressIndicator(
+                                                    color = colors.activeAccentColor,
+                                                    strokeWidth = 1.8.dp,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
                                         }
+                                        isDone -> {
+                                            Icon(
+                                                imageVector = Icons.Rounded.OfflinePin,
+                                                contentDescription = "Saved offline. Tap to remove.",
+                                                tint = colors.activeAccentColor,
+                                                modifier = Modifier.size(14.5.dp)
+                                            )
+                                        }
+                                        else -> {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Download,
+                                                contentDescription = "Download for offline playback",
+                                                tint = if (downloadState?.status == DownloadStatus.FAILED) {
+                                                    colors.activeAccentColor.copy(alpha = 0.85f)
+                                                } else {
+                                                    colors.secondaryTextColor.copy(alpha = 0.62f)
+                                                },
+                                                modifier = Modifier.size(14.5.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (isFocused || isFavorite) {
+                                val favCd = stringResource(
+                                    if (isFavorite) R.string.favorite_remove_cd else R.string.favorite_add_cd
                                 )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .clickable(
+                                            enabled = isFocused,
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            onClick = {
+                                                HapticHelper.perform(
+                                                    view = view,
+                                                    enabled = theme.playbackControls.hapticEnabled,
+                                                    intensity = theme.playbackControls.hapticIntensity,
+                                                    event = HapticHelper.HapticEvent.SECONDARY_ACTION
+                                                )
+                                                onToggleFavorite()
+                                            }
+                                        )
+                                        .testTag(if (isFocused) "focused_card_favorite_button" else "card_favorite_${song.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                        contentDescription = favCd,
+                                        tint = if (isFavorite) {
+                                            colors.activeAccentColor
+                                        } else {
+                                            colors.secondaryTextColor.copy(alpha = 0.50f)
+                                        },
+                                        modifier = Modifier
+                                            .size(14.5.dp)
+                                            .graphicsLayer {
+                                                scaleX = heartScale
+                                                scaleY = heartScale
+                                            }
+                                    )
+                                }
                             }
                         }
                     }

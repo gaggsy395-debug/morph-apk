@@ -59,6 +59,8 @@ fun MusicSourcesAndStreamingSection(
     subsonicStatusMessage: String?,
     subsonicTesting: Boolean,
     cacheUsage: CacheUsageSummary,
+    downloadedCount: Int = 0,
+    downloadedBytes: Long = 0L,
     onToggleAudius: (Boolean) -> Unit,
     onToggleSubsonic: (Boolean) -> Unit,
     onTestAndSaveSubsonic: (serverUrl: String, username: String, password: String, displayName: String) -> Unit,
@@ -68,7 +70,8 @@ fun MusicSourcesAndStreamingSection(
     onToggleDiscoverySuggestions: (Boolean) -> Unit,
     onToggleRadio: (Boolean) -> Unit,
     onClearCache: () -> Unit,
-    onClearSearchHistory: () -> Unit
+    onClearSearchHistory: () -> Unit,
+    onClearDownloads: () -> Unit = {}
 ) {
     val colors = theme.colors
     var showServerEditor by remember { mutableStateOf(false) }
@@ -396,6 +399,42 @@ fun MusicSourcesAndStreamingSection(
                         Icon(Icons.Rounded.DeleteOutline, null, tint = colors.secondaryTextColor, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Clear searches", fontFamily = MorphFonts.PlusJakartaSans, fontWeight = FontWeight.Medium, fontSize = 12.sp, color = colors.primaryTextColor)
+                    }
+                }
+            }
+            if (downloadedCount > 0) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Offline downloads: $downloadedCount song${if (downloadedCount == 1) "" else "s"} (${formatBytes(downloadedBytes)})",
+                    fontFamily = MorphFonts.PlusJakartaSans,
+                    fontSize = 11.5.sp,
+                    color = colors.secondaryTextColor
+                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = colors.secondaryNavyColor.copy(alpha = 0.52f),
+                    border = BorderStroke(0.7.dp, colors.glassHighlightColor.copy(alpha = 0.14f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onClearDownloads)
+                        .testTag("settings_clear_downloads")
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 10.dp)
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, null, tint = colors.activeAccentColor, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            "Remove all offline downloads",
+                            fontFamily = MorphFonts.PlusJakartaSans,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.sp,
+                            color = colors.activeAccentColor
+                        )
                     }
                 }
             }

@@ -157,3 +157,25 @@ data class PlaybackQueueItemEntity(
     val position: Int,
     val trackId: String
 )
+
+/**
+ * Tracks online songs downloaded into app-private storage (`filesDir/morph_downloads/`)
+ * so they can be played completely offline without requiring broad storage permissions.
+ */
+@Entity(
+    tableName = "downloaded_tracks",
+    indices = [
+        Index(value = ["providerId"]),
+        Index(value = ["downloadedAt"])
+    ]
+)
+data class DownloadedTrackEntity(
+    @PrimaryKey val trackId: String,
+    val providerId: String,
+    val sourceType: String,
+    val localAudioPath: String,
+    val localArtworkPath: String?,
+    val fileSizeBytes: Long,
+    val mimeType: String,
+    val downloadedAt: Long
+)

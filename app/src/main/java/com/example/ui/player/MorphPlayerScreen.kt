@@ -1,13 +1,16 @@
 package com.example.ui.player
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -54,14 +57,18 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.design.MorphFonts
 import com.example.core.security.UrlValidator
+import com.example.domain.models.AppLibraryMode
 import com.example.domain.models.BrowsingSource
+import com.example.domain.models.OnlineBrowseTab
 import com.example.domain.models.ShuffleMode
 import com.example.ui.carousel.CoverFlowCarousel
 import com.example.ui.components.CollectionSelector
 import com.example.ui.components.FloatingPlaybackBar
+import com.example.ui.components.LibraryModeSwitcher
 import com.example.ui.components.MinimalSearchButton
 import com.example.ui.components.MinimalSettingsButton
 import com.example.ui.components.MorphWordmark
+import com.example.ui.components.OnlineSearchStrip
 import com.example.ui.components.PlaybackControls
 import com.example.ui.effects.AmbientBackground
 import com.example.ui.overlays.AddToCollectionOverlay
@@ -117,6 +124,18 @@ fun MorphPlayerScreen(
     val collections by viewModel.collections.collectAsStateWithLifecycle()
     val smartCollections by viewModel.smartCollections.collectAsStateWithLifecycle()
     val browsingSource by viewModel.browsingSource.collectAsStateWithLifecycle()
+
+    val libraryMode by viewModel.libraryMode.collectAsStateWithLifecycle()
+    val onlineBrowseTab by viewModel.onlineBrowseTab.collectAsStateWithLifecycle()
+    val onlineCarouselQuery by viewModel.onlineCarouselQuery.collectAsStateWithLifecycle()
+    val onlineCarouselTracks by viewModel.onlineCarouselTracks.collectAsStateWithLifecycle()
+    val onlineFocusedIndex by viewModel.onlineFocusedIndex.collectAsStateWithLifecycle()
+    val isOnlineCarouselLoading by viewModel.isOnlineCarouselLoading.collectAsStateWithLifecycle()
+    val onlineCarouselError by viewModel.onlineCarouselError.collectAsStateWithLifecycle()
+    val onlineCarouselHasMore by viewModel.onlineCarouselHasMore.collectAsStateWithLifecycle()
+    val downloadStates by viewModel.downloadStates.collectAsStateWithLifecycle()
+    val downloadedSongs by viewModel.downloadedSongs.collectAsStateWithLifecycle()
+    val downloadedTotalBytes by viewModel.downloadedTotalBytes.collectAsStateWithLifecycle()
 
     val isSettingsOpen by viewModel.isSettingsOpen.collectAsStateWithLifecycle()
     val isSearchOpen by viewModel.isSearchOpen.collectAsStateWithLifecycle()
@@ -271,16 +290,86 @@ fun MorphPlayerScreen(
         contextMenuSong != null || addToCollectionSong != null || songDetailsTarget != null ||
         collectionEditorState != null || confirmDeleteCollection != null || confirmClearEcho
 
+    BackHandler(enabled = !anyOverlayOpen && libraryMode == AppLibraryMode.ONLINE) {
+        viewModel.handleOnlineBackPress()
+    }
+
     val playbackSourceLabel = playbackState.activePlaybackCollectionName?.takeIf { activeName ->
-        when (val browse = browsingSource) {
-            is BrowsingSource.AllMusic -> true
-            is BrowsingSource.CustomCollection -> browse.collectionId != playbackState.activePlaybackCollectionId
-            is BrowsingSource.Smart -> browse.type.id != playbackState.activePlaybackCollectionId
-        } && activeName.isNotBlank()
+        if (libraryMode == AppLibraryMode.ONLINE) {
+            activeName.isNotBlank() && activeName != "Online"
+        } else {
+            when (val browse = browsingSource) {
+                is BrowsingSource.AllMusic -> true
+                is BrowsingSource.CustomCollection -> browse.collectionId != playbackState.activePlaybackCollectionId
+                is BrowsingSource.Smart -> browse.type.id != playbackState.activePlaybackCollectionId
+            } && activeName.isNotBlank()
+        }
     }
 
     val emptyCollectionName = (browsingSource as? BrowsingSource.CustomCollection)?.name?.takeIf {
         displayedSongs.isEmpty()
+    }
+
+    val onlineResultSummary = when {
+        onlineBrowseTab == OnlineBrowseTab.OFFLINE && onlineCarouselQuery.isNotBlank() -> {
+            "${onlineCarouselTracks.size} saved"
+        }
+        onlineBrowseTab == OnlineBrowseTab.OFFLINE && downloadedSongs.isNotEmpty() -> {
+            "${downloadedSongs.size} offline"
+        }
+        onlineBrowseTab == OnlineBrowseTab.DISCOVER && isOnlineCarouselLoading -> {
+            if (onlineCarouselQuery.isNotBlank()) "Searching…" else "Loading…"
+        }
+        onlineBrowseTab == OnlineBrowseTab.DISCOVER && !onlineCarouselError.isNullOrBlank() -> null
+        onlineBrowseTab == OnlineBrowseTab.DISCOVER && onlineCarouselQuery.isNotBlank() -> {
+            "${onlineCarouselTracks.size} result${if (onlineCarouselTracks.size == 1) "" else "s"}"
+        }
+        onlineBrowseTab == OnlineBrowseTab.DISCOVER && onlineCarouselTracks.isNotEmpty() -> {
+            "Suggestions · ${onlineCarouselTracks.size}"
+        }
+        else -> null
+    }
+
+    val (onlineEmptyTitle, onlineEmptySubtitle, onlineEmptyActionLabel) = when {
+        onlineBrowseTab == OnlineBrowseTab.OFFLINE && onlineCarouselQuery.isNotBlank() -> Triple(
+            "No offline matches",
+            "No downloaded songs match \"${onlineCarouselQuery.trim()}\".",
+            "Clear search"
+        )
+        onlineBrowseTab == OnlineBrowseTab.OFFLINE -> Triple(
+            "No offline songs yet",
+            "Tap the download icon on any online card to save it for offline playback.",
+            "Browse Discover"
+        )
+        isOnlineCarouselLoading -> Triple(
+            if (onlineCarouselQuery.isNotBlank()) "Searching online…" else "Finding suggestions…",
+            "Fetching tracks across connected sources.",
+            null
+        )
+        !onlineCarouselError.isNullOrBlank() -> Triple(
+            "Couldn't load online music",
+            onlineCarouselError.orEmpty(),
+            "Retry"
+        )
+        onlineCarouselQuery.isNotBlank() -> Triple(
+            "No songs found",
+            "Try a different song title or artist name.",
+            "Clear search"
+        )
+        else -> Triple(
+            "No suggestions yet",
+            "Check your connection or open Settings → Music sources.",
+            "Refresh"
+        )
+    }
+
+    val onlineEmptyAction: (() -> Unit)? = when {
+        onlineBrowseTab == OnlineBrowseTab.OFFLINE && onlineCarouselQuery.isNotBlank() -> viewModel::clearOnlineCarouselSearch
+        onlineBrowseTab == OnlineBrowseTab.OFFLINE -> { { viewModel.selectOnlineTab(OnlineBrowseTab.DISCOVER) } }
+        isOnlineCarouselLoading -> null
+        !onlineCarouselError.isNullOrBlank() -> viewModel::retryOnlineCarousel
+        onlineCarouselQuery.isNotBlank() -> viewModel::clearOnlineCarouselSearch
+        else -> viewModel::retryOnlineCarousel
     }
 
     MorphTheme(themeConfig = adaptedTheme) {
@@ -328,7 +417,7 @@ fun MorphPlayerScreen(
                 ) {
                     Spacer(modifier = Modifier.height(topSpacerHeight + 8.dp))
 
-                    // Branding (tap opens Echo listening story) + quiet collection selector underneath
+                    // Branding (tap opens Echo listening story) + Local/Online mode switcher
                     if (adaptedTheme.visibility.showBranding) {
                         EditableComponentFrame(
                             element = EditableLayoutElement.BRANDING,
@@ -355,25 +444,68 @@ fun MorphPlayerScreen(
                                     onClick = if (isLayoutEditorOpen) null else viewModel::openEcho
                                 )
                                 if (!isLayoutEditorOpen) {
-                                    CollectionSelector(
-                                        label = browsingSource.label,
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    LibraryModeSwitcher(
+                                        selectedMode = libraryMode,
                                         theme = adaptedTheme,
-                                        onClick = viewModel::openCollections
+                                        onSelectMode = viewModel::selectLibraryMode
                                     )
                                 }
                             }
                         }
                     } else if (!isLayoutEditorOpen) {
-                        CollectionSelector(
-                            label = browsingSource.label,
+                        LibraryModeSwitcher(
+                            selectedMode = libraryMode,
                             theme = adaptedTheme,
-                            onClick = viewModel::openCollections
+                            onSelectMode = viewModel::selectLibraryMode
                         )
                     }
 
-                    Spacer(modifier = Modifier.height((totalHeight * 0.010f).coerceIn(4.dp, 12.dp)))
+                    // Screen-specific quiet header (Local: Collection selector | Online: inline search + Discover/Offline)
+                    if (!isLayoutEditorOpen) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        AnimatedContent(
+                            targetState = libraryMode,
+                            transitionSpec = {
+                                fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                            },
+                            label = "library_mode_header"
+                        ) { mode ->
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                if (mode == AppLibraryMode.LOCAL) {
+                                    CollectionSelector(
+                                        label = browsingSource.label,
+                                        theme = adaptedTheme,
+                                        onClick = viewModel::openCollections
+                                    )
+                                } else {
+                                    OnlineSearchStrip(
+                                        query = onlineCarouselQuery,
+                                        activeTab = onlineBrowseTab,
+                                        isSearching = isOnlineCarouselLoading,
+                                        downloadedCount = downloadedSongs.size,
+                                        resultSummary = onlineResultSummary,
+                                        errorMessage = onlineCarouselError,
+                                        hasMore = onlineCarouselHasMore,
+                                        theme = adaptedTheme,
+                                        onQueryChanged = viewModel::updateOnlineCarouselQuery,
+                                        onSubmitSearch = viewModel::submitOnlineCarouselSearch,
+                                        onClearQuery = viewModel::clearOnlineCarouselSearch,
+                                        onSelectTab = viewModel::selectOnlineTab,
+                                        onRetry = viewModel::retryOnlineCarousel,
+                                        onLoadMore = viewModel::loadMoreOnlineCarousel
+                                    )
+                                }
+                            }
+                        }
+                    }
 
-                    // Signature 3D Cover-Flow Carousel
+                    Spacer(modifier = Modifier.height((totalHeight * 0.008f).coerceIn(4.dp, 10.dp)))
+
+                    // Signature 3D Cover-Flow Carousel (separate deck for Local vs Online screens)
                     EditableComponentFrame(
                         element = EditableLayoutElement.CAROUSEL,
                         isEditing = isLayoutEditorOpen,
@@ -394,26 +526,69 @@ fun MorphPlayerScreen(
                             .weight(1f)
                             .offset(y = adaptedTheme.positions.carouselOffsetYDp.dp)
                     ) {
-                        CoverFlowCarousel(
-                            songs = displayedSongs,
-                            focusedIndex = focusedIndex,
-                            playingSongId = playbackState.currentSong?.id,
-                            favoriteSongIds = favoriteSongIds,
-                            favoritesOnlyMode = playbackState.favoritesOnlyMode && browsingSource is BrowsingSource.AllMusic,
-                            hasLibrarySongs = allLibrarySongs.isNotEmpty(),
-                            theme = adaptedTheme,
-                            sourceState = sourceState,
-                            onFocusedIndexChanged = viewModel::onFocusedIndexChanged,
-                            onFocusedCardTapped = viewModel::onFocusedCardTapped,
-                            onCardLongPress = viewModel::openSongContextMenu,
-                            onToggleFavorite = viewModel::toggleFavorite,
-                            onDisableFavoritesFilter = { viewModel.setFavoritesOnlyMode(false) },
-                            emptyCollectionName = emptyCollectionName,
-                            onAddSongsToCollection = viewModel::openAddSongsForCurrentEmptyBrowseCollection,
-                            onDragStateChanged = viewModel::onCarouselDragStateChanged,
-                            onChooseFolder = { folderPickerLauncher.launch(null) },
+                        AnimatedContent(
+                            targetState = libraryMode,
+                            transitionSpec = {
+                                fadeIn(tween(220)) togetherWith fadeOut(tween(160))
+                            },
+                            label = "library_mode_carousel",
                             modifier = Modifier.fillMaxSize()
-                        )
+                        ) { mode ->
+                            if (mode == AppLibraryMode.LOCAL) {
+                                CoverFlowCarousel(
+                                    songs = displayedSongs,
+                                    focusedIndex = focusedIndex,
+                                    playingSongId = playbackState.currentSong?.id,
+                                    favoriteSongIds = favoriteSongIds,
+                                    downloadStates = downloadStates,
+                                    favoritesOnlyMode = playbackState.favoritesOnlyMode && browsingSource is BrowsingSource.AllMusic,
+                                    hasLibrarySongs = allLibrarySongs.isNotEmpty(),
+                                    theme = adaptedTheme,
+                                    sourceState = sourceState,
+                                    onFocusedIndexChanged = viewModel::onFocusedIndexChanged,
+                                    onFocusedCardTapped = viewModel::onFocusedCardTapped,
+                                    onCardLongPress = viewModel::openSongContextMenu,
+                                    onToggleFavorite = viewModel::toggleFavorite,
+                                    onDownloadTrack = viewModel::downloadTrack,
+                                    onCancelDownload = viewModel::cancelDownload,
+                                    onRemoveDownload = viewModel::removeDownload,
+                                    onDisableFavoritesFilter = { viewModel.setFavoritesOnlyMode(false) },
+                                    emptyCollectionName = emptyCollectionName,
+                                    onAddSongsToCollection = viewModel::openAddSongsForCurrentEmptyBrowseCollection,
+                                    onDragStateChanged = viewModel::onCarouselDragStateChanged,
+                                    onChooseFolder = { folderPickerLauncher.launch(null) },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                CoverFlowCarousel(
+                                    songs = onlineCarouselTracks,
+                                    focusedIndex = onlineFocusedIndex,
+                                    playingSongId = playbackState.currentSong?.id,
+                                    favoriteSongIds = favoriteSongIds,
+                                    downloadStates = downloadStates,
+                                    favoritesOnlyMode = false,
+                                    hasLibrarySongs = onlineCarouselTracks.isNotEmpty(),
+                                    theme = adaptedTheme,
+                                    sourceState = sourceState,
+                                    onFocusedIndexChanged = viewModel::onOnlineFocusedIndexChanged,
+                                    onFocusedCardTapped = viewModel::onOnlineCardTapped,
+                                    onCardLongPress = viewModel::openSongContextMenu,
+                                    onToggleFavorite = viewModel::toggleFavorite,
+                                    onDownloadTrack = viewModel::downloadTrack,
+                                    onCancelDownload = viewModel::cancelDownload,
+                                    onRemoveDownload = viewModel::removeDownload,
+                                    isOnlineEmpty = onlineCarouselTracks.isEmpty(),
+                                    isOnlineLoading = isOnlineCarouselLoading,
+                                    onlineEmptyTitle = onlineEmptyTitle,
+                                    onlineEmptySubtitle = onlineEmptySubtitle,
+                                    onlineEmptyActionLabel = onlineEmptyActionLabel,
+                                    onOnlineEmptyAction = onlineEmptyAction,
+                                    onDragStateChanged = viewModel::onCarouselDragStateChanged,
+                                    onChooseFolder = { folderPickerLauncher.launch(null) },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(midBreathingHeight))
@@ -500,9 +675,11 @@ fun MorphPlayerScreen(
                 }
             }
 
-            // Quiet one-time dismissible discovery hint (Echo first, then Collections)
-            val showEchoHint = !echoPrefs.echoHintDismissed && !anyOverlayOpen && allLibrarySongs.isNotEmpty()
-            val showCollectionsHint = echoPrefs.echoHintDismissed && !echoPrefs.collectionsHintDismissed &&
+            // Quiet one-time dismissible discovery hint (Local screen only)
+            val showEchoHint = libraryMode == AppLibraryMode.LOCAL &&
+                !echoPrefs.echoHintDismissed && !anyOverlayOpen && allLibrarySongs.isNotEmpty()
+            val showCollectionsHint = libraryMode == AppLibraryMode.LOCAL &&
+                echoPrefs.echoHintDismissed && !echoPrefs.collectionsHintDismissed &&
                 !anyOverlayOpen && allLibrarySongs.isNotEmpty()
             val activeHintText = when {
                 playbackModeCue != null -> null
@@ -518,7 +695,7 @@ fun MorphPlayerScreen(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
-                    .padding(top = 104.dp)
+                    .padding(top = 152.dp)
             ) {
                 Surface(
                     shape = RoundedCornerShape(50),
@@ -741,6 +918,8 @@ fun MorphPlayerScreen(
                         subsonicStatusMessage = subsonicStatusMessage,
                         subsonicTesting = subsonicTesting,
                         cacheUsage = cacheUsage,
+                        downloadedCount = downloadedSongs.size,
+                        downloadedBytes = downloadedTotalBytes,
                         onToggleAudius = viewModel::toggleAudius,
                         onToggleSubsonic = viewModel::toggleSubsonic,
                         onTestAndSaveSubsonic = viewModel::testAndSaveSubsonic,
@@ -750,7 +929,8 @@ fun MorphPlayerScreen(
                         onToggleDiscoverySuggestions = viewModel::toggleDiscoverySuggestions,
                         onToggleRadio = viewModel::toggleRadioEnabled,
                         onClearCache = viewModel::clearCache,
-                        onClearSearchHistory = viewModel::clearSearchHistory
+                        onClearSearchHistory = viewModel::clearSearchHistory,
+                        onClearDownloads = viewModel::removeAllDownloads
                     )
                 }
             )
@@ -887,6 +1067,7 @@ fun MorphPlayerScreen(
             SongContextMenuOverlay(
                 song = contextMenuSong,
                 isFavorite = contextMenuSong?.id?.let { it in favoriteSongIds } == true,
+                downloadState = contextMenuSong?.id?.let { downloadStates[it] },
                 currentCollectionName = viewModel.currentBrowseCollectionName,
                 theme = adaptedTheme,
                 onDismiss = viewModel::closeSongContextMenu,
@@ -897,6 +1078,9 @@ fun MorphPlayerScreen(
                 onPlayNext = viewModel::playNextSong,
                 onAddToQueue = viewModel::addToQueue,
                 onStartRadio = viewModel::startRadio,
+                onDownloadTrack = viewModel::downloadTrack,
+                onCancelDownload = viewModel::cancelDownload,
+                onRemoveDownload = viewModel::removeDownload,
                 onViewArtist = viewModel::openArtistForSong,
                 onViewAlbum = viewModel::openAlbumForSong,
                 onViewLyrics = viewModel::openLyrics,

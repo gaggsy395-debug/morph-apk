@@ -90,6 +90,31 @@ interface StreamingDao {
         }
     }
 
+    // Offline downloaded tracks
+    @Query("SELECT * FROM downloaded_tracks ORDER BY downloadedAt DESC")
+    fun observeAllDownloads(): Flow<List<DownloadedTrackEntity>>
+
+    @Query("SELECT * FROM downloaded_tracks ORDER BY downloadedAt DESC")
+    suspend fun getAllDownloads(): List<DownloadedTrackEntity>
+
+    @Query("SELECT * FROM downloaded_tracks WHERE trackId = :trackId LIMIT 1")
+    suspend fun getDownloadByTrackId(trackId: String): DownloadedTrackEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDownload(entity: DownloadedTrackEntity)
+
+    @Query("DELETE FROM downloaded_tracks WHERE trackId = :trackId")
+    suspend fun deleteDownload(trackId: String)
+
+    @Query("DELETE FROM downloaded_tracks")
+    suspend fun deleteAllDownloads()
+
+    @Query("SELECT COALESCE(SUM(fileSizeBytes), 0) FROM downloaded_tracks")
+    suspend fun getTotalDownloadedBytes(): Long
+
+    @Query("DELETE FROM remote_tracks WHERE trackId NOT IN (SELECT trackId FROM collection_tracks) AND trackId NOT IN (SELECT trackId FROM downloaded_tracks)")
+    suspend fun clearUnreferencedKeepingDownloads()
+
     companion object {
         const val DEFAULT_QUEUE_ID = "primary_queue"
     }

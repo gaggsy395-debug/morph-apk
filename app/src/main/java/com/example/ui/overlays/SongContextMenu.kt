@@ -34,6 +34,8 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Info
@@ -75,6 +77,7 @@ import com.example.core.utilities.TimeFormatter
 import com.example.domain.models.MusicCollection
 import com.example.domain.models.Song
 import com.example.domain.models.ThemeConfig
+import com.example.domain.models.TrackDownloadState
 import com.example.ui.effects.ProceduralArtwork
 import com.example.ui.effects.floatingGlassShadow
 
@@ -84,12 +87,16 @@ fun SongContextMenuOverlay(
     isFavorite: Boolean,
     currentCollectionName: String?,
     theme: ThemeConfig,
+    downloadState: TrackDownloadState? = null,
     onDismiss: () -> Unit,
     onAddToCollection: (Song) -> Unit,
     onRemoveFromCurrentCollection: ((Song) -> Unit)? = null,
     onPlayNext: (Song) -> Unit,
     onAddToQueue: ((Song) -> Unit)? = null,
     onStartRadio: ((Song) -> Unit)? = null,
+    onDownloadTrack: ((Song) -> Unit)? = null,
+    onCancelDownload: ((String) -> Unit)? = null,
+    onRemoveDownload: ((String) -> Unit)? = null,
     onViewArtist: ((Song) -> Unit)? = null,
     onViewAlbum: ((Song) -> Unit)? = null,
     onViewLyrics: ((Song) -> Unit)? = null,
@@ -298,6 +305,50 @@ fun SongContextMenuOverlay(
                                 },
                                 modifier = Modifier.testTag("context_start_radio")
                             )
+                        }
+
+                        if (currentSong.isRemote && (onDownloadTrack != null || onRemoveDownload != null)) {
+                            val isActive = downloadState?.isActive == true
+                            val isDone = downloadState?.isDownloaded == true
+                            val pct = ((downloadState?.progress ?: 0f) * 100f).toInt().coerceIn(0, 100)
+                            when {
+                                isActive && onCancelDownload != null -> {
+                                    ContextMenuRow(
+                                        icon = Icons.Rounded.Close,
+                                        label = if (pct > 0) "Cancel download ($pct%)" else "Cancel download",
+                                        theme = theme,
+                                        onClick = {
+                                            onDismiss()
+                                            onCancelDownload(currentSong.id)
+                                        },
+                                        modifier = Modifier.testTag("context_cancel_download")
+                                    )
+                                }
+                                isDone && onRemoveDownload != null -> {
+                                    ContextMenuRow(
+                                        icon = Icons.Rounded.DeleteOutline,
+                                        label = "Remove offline download",
+                                        theme = theme,
+                                        onClick = {
+                                            onDismiss()
+                                            onRemoveDownload(currentSong.id)
+                                        },
+                                        modifier = Modifier.testTag("context_remove_download")
+                                    )
+                                }
+                                onDownloadTrack != null -> {
+                                    ContextMenuRow(
+                                        icon = Icons.Rounded.Download,
+                                        label = "Download for offline",
+                                        theme = theme,
+                                        onClick = {
+                                            onDismiss()
+                                            onDownloadTrack(currentSong)
+                                        },
+                                        modifier = Modifier.testTag("context_download_offline")
+                                    )
+                                }
+                            }
                         }
 
                         if (onViewLyrics != null && currentSong.supportsLyrics) {

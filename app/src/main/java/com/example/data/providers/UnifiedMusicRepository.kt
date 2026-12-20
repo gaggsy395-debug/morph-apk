@@ -283,7 +283,7 @@ class UnifiedMusicRepository(
     }
 
     suspend fun clearCache(): CacheUsageSummary = withContext(Dispatchers.IO) {
-        streamingDao.clearUnreferencedRemoteTracks()
+        streamingDao.clearUnreferencedKeepingDownloads()
         lyricsRepository.clearCache()
         runCatching { File(context.cacheDir, "image_cache").deleteRecursively() }
         getCacheUsage()

@@ -5,6 +5,7 @@ import com.example.core.security.SecureCredentialStore
 import com.example.core.utilities.NetworkMonitor
 import com.example.data.artwork.ArtworkManager
 import com.example.data.collections.CollectionRepository
+import com.example.data.downloads.TrackDownloadManager
 import com.example.data.echo.EchoRepository
 import com.example.data.local.MorphDatabase
 import com.example.data.lyrics.LyricsRepository
@@ -71,6 +72,9 @@ class MorphApplication : Application() {
     lateinit var unifiedMusicRepository: UnifiedMusicRepository
         private set
 
+    lateinit var trackDownloadManager: TrackDownloadManager
+        private set
+
     @Volatile
     private var latestStreamingPrefs: StreamingPreferences = StreamingPreferences()
 
@@ -125,6 +129,16 @@ class MorphApplication : Application() {
             networkMonitor = networkMonitor,
             prefsProvider = { latestStreamingPrefs }
         )
+
+        trackDownloadManager = TrackDownloadManager(
+            context = this,
+            streamingDao = database.streamingDao(),
+            httpClient = httpClient,
+            sourceResolver = playbackSourceResolver
+        )
+        playbackSourceResolver.offlineUriLookup = { rawUri ->
+            trackDownloadManager.getOfflineFileUri(rawUri)
+        }
 
         lyricsRepository = LyricsRepository(
             httpClient = httpClient,

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material3.CircularProgressIndicator
@@ -58,14 +59,15 @@ import coil.imageLoader
 import coil.request.ImageRequest
 import com.example.R
 import com.example.core.design.MorphFonts
+import com.example.core.utilities.ArtworkHelper
 import com.example.core.utilities.HapticHelper
 import com.example.domain.models.CarouselArrangement
 import com.example.domain.models.MusicSourceState
 import com.example.domain.models.Song
 import com.example.domain.models.ThemeConfig
+import com.example.domain.models.TrackDownloadState
 import com.example.ui.effects.floatingGlassShadow
 import kotlinx.coroutines.launch
-import java.io.File
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -78,6 +80,7 @@ fun CoverFlowCarousel(
     focusedIndex: Int,
     playingSongId: String?,
     favoriteSongIds: Set<String> = emptySet(),
+    downloadStates: Map<String, TrackDownloadState> = emptyMap(),
     favoritesOnlyMode: Boolean = false,
     hasLibrarySongs: Boolean = songs.isNotEmpty(),
     theme: ThemeConfig,
@@ -86,9 +89,18 @@ fun CoverFlowCarousel(
     onFocusedCardTapped: (Int) -> Unit,
     onCardLongPress: (Song) -> Unit = {},
     onToggleFavorite: (String) -> Unit = {},
+    onDownloadTrack: ((Song) -> Unit)? = null,
+    onCancelDownload: ((String) -> Unit)? = null,
+    onRemoveDownload: ((String) -> Unit)? = null,
     onDisableFavoritesFilter: () -> Unit = {},
     emptyCollectionName: String? = null,
     onAddSongsToCollection: () -> Unit = {},
+    isOnlineEmpty: Boolean = false,
+    isOnlineLoading: Boolean = false,
+    onlineEmptyTitle: String = "",
+    onlineEmptySubtitle: String = "",
+    onlineEmptyActionLabel: String? = null,
+    onOnlineEmptyAction: (() -> Unit)? = null,
     onDragStateChanged: (Boolean) -> Unit,
     onChooseFolder: () -> Unit,
     modifier: Modifier = Modifier
@@ -123,8 +135,14 @@ fun CoverFlowCarousel(
                 cardHeight = cardHeight,
                 theme = theme,
                 sourceState = sourceState,
-                isFavoritesEmpty = favoritesOnlyMode && hasLibrarySongs && emptyCollectionName == null,
+                isFavoritesEmpty = favoritesOnlyMode && hasLibrarySongs && emptyCollectionName == null && !isOnlineEmpty,
                 emptyCollectionName = emptyCollectionName,
+                isOnlineEmpty = isOnlineEmpty,
+                isOnlineLoading = isOnlineLoading,
+                onlineEmptyTitle = onlineEmptyTitle,
+                onlineEmptySubtitle = onlineEmptySubtitle,
+                onlineEmptyActionLabel = onlineEmptyActionLabel,
+                onOnlineEmptyAction = onOnlineEmptyAction,
                 onAddSongsToCollection = onAddSongsToCollection,
                 onChooseFolder = onChooseFolder,
                 onDisableFavoritesFilter = onDisableFavoritesFilter
@@ -155,17 +173,17 @@ fun CoverFlowCarousel(
             }
         }
 
-        // Prefetch artwork for surrounding songs for buttery-smooth large-library scrolling
+        // Prefetch artwork for surrounding songs (handles both local files & validated HTTPS URLs)
         LaunchedEffect(focusedIndex, songs.size, theme.behavior.highQualityArtworkPrefetch) {
             if (theme.behavior.highQualityArtworkPrefetch && songs.isNotEmpty()) {
                 val loader = context.imageLoader
                 val start = (focusedIndex - 6).coerceAtLeast(0)
                 val end = (focusedIndex + 6).coerceAtMost(songs.lastIndex)
                 for (i in start..end) {
-                    val artPath = songs[i].artworkPath ?: continue
+                    val model = ArtworkHelper.toCoilModel(songs[i]) ?: continue
                     loader.enqueue(
                         ImageRequest.Builder(context)
-                            .data(File(artPath))
+                            .data(model)
                             .build()
                     )
                 }
@@ -297,6 +315,7 @@ fun CoverFlowCarousel(
                             isPlayingSong = song.id == playingSongId,
                             isFocused = index == focusedIndex && absDist < 0.35f,
                             isFavorite = song.id in favoriteSongIds,
+                            downloadState = downloadStates[song.id],
                             onClick = {
                                 if (absDist < 0.35f && index == focusedIndex) {
                                     onFocusedCardTapped(index)
@@ -324,6 +343,9 @@ fun CoverFlowCarousel(
                                 }
                             },
                             onToggleFavorite = { onToggleFavorite(song.id) },
+                            onDownloadClick = onDownloadTrack?.let { cb -> { cb(song) } },
+                            onCancelDownloadClick = onCancelDownload?.let { cb -> { cb(song.id) } },
+                            onRemoveDownloadClick = onRemoveDownload?.let { cb -> { cb(song.id) } },
                             onLongPress = { onCardLongPress(song) },
                             modifier = Modifier
                                 .requiredSize(
@@ -519,6 +541,12 @@ private fun EmptyStateCarousel(
     sourceState: MusicSourceState,
     isFavoritesEmpty: Boolean = false,
     emptyCollectionName: String? = null,
+    isOnlineEmpty: Boolean = false,
+    isOnlineLoading: Boolean = false,
+    onlineEmptyTitle: String = "",
+    onlineEmptySubtitle: String = "",
+    onlineEmptyActionLabel: String? = null,
+    onOnlineEmptyAction: (() -> Unit)? = null,
     onAddSongsToCollection: () -> Unit = {},
     onChooseFolder: () -> Unit,
     onDisableFavoritesFilter: () -> Unit = {}
@@ -573,7 +601,11 @@ private fun EmptyStateCarousel(
                 )
                 .clip(shape)
                 .clickable(
+                    enabled = !isOnlineLoading && (
+                        !isOnlineEmpty || onOnlineEmptyAction != null
+                        ),
                     onClick = when {
+                        isOnlineEmpty -> { { onOnlineEmptyAction?.invoke(); Unit } }
                         emptyCollectionName != null -> onAddSongsToCollection
                         isFavoritesEmpty -> onDisableFavoritesFilter
                         else -> onChooseFolder
@@ -588,7 +620,83 @@ private fun EmptyStateCarousel(
                     .fillMaxSize()
                     .padding(horizontal = 18.dp, vertical = 20.dp)
             ) {
-                if (emptyCollectionName != null) {
+                if (isOnlineEmpty) {
+                    if (isOnlineLoading) {
+                        CircularProgressIndicator(
+                            color = colors.activeAccentColor,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(34.dp)
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text(
+                            text = onlineEmptyTitle.ifBlank { "Finding music…" },
+                            fontFamily = MorphFonts.resolve(theme.typography.fontFamily),
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 15.sp,
+                            color = colors.primaryTextColor,
+                            textAlign = TextAlign.Center
+                        )
+                        if (onlineEmptySubtitle.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = onlineEmptySubtitle,
+                                fontFamily = MorphFonts.PlusJakartaSans,
+                                fontSize = 11.sp,
+                                color = colors.secondaryTextColor,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.CloudOff,
+                            contentDescription = null,
+                            tint = colors.activeAccentColor.copy(alpha = 0.85f),
+                            modifier = Modifier.size(32.dp)
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = onlineEmptyTitle.ifBlank { "No online songs yet." },
+                            fontFamily = MorphFonts.resolve(theme.typography.fontFamily),
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 15.5.sp,
+                            lineHeight = 21.sp,
+                            color = colors.primaryTextColor,
+                            textAlign = TextAlign.Center
+                        )
+                        if (onlineEmptySubtitle.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = onlineEmptySubtitle,
+                                fontFamily = MorphFonts.PlusJakartaSans,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                                color = colors.secondaryTextColor,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                        if (!onlineEmptyActionLabel.isNullOrBlank() && onOnlineEmptyAction != null) {
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = colors.activeAccentColor.copy(alpha = 0.16f),
+                                border = BorderStroke(0.75.dp, colors.activeAccentColor.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable(onClick = onOnlineEmptyAction)
+                                    .testTag("online_empty_action_button")
+                            ) {
+                                Text(
+                                    text = onlineEmptyActionLabel,
+                                    fontFamily = MorphFonts.PlusJakartaSans,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 12.sp,
+                                    color = colors.activeAccentColor,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                                )
+                            }
+                        }
+                    }
+                } else if (emptyCollectionName != null) {
                     Icon(
                         imageVector = Icons.Outlined.FolderOpen,
                         contentDescription = null,

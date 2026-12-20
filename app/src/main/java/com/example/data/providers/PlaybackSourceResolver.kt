@@ -20,7 +20,8 @@ class PlaybackSourceResolver(
     private val audiusProvider: AudiusMusicProvider,
     private val subsonicProvider: SubsonicMusicProvider,
     private val networkMonitor: NetworkMonitor,
-    private val prefsProvider: () -> StreamingPreferences
+    private val prefsProvider: () -> StreamingPreferences,
+    var offlineUriLookup: ((String) -> String?)? = null
 ) {
 
     @Volatile
@@ -32,6 +33,17 @@ class PlaybackSourceResolver(
     }
 
     fun resolveBlocking(rawUri: String): String {
+        // Always play local offline download first if available (works in airplane mode & saves data!)
+        if (rawUri.startsWith("audius://track/") || rawUri.startsWith("subsonic://track/")) {
+            offlineUriLookup?.invoke(rawUri)?.let { localUri ->
+                lastError = null
+                return localUri
+            }
+        }
+        return resolveOnlineOnlyBlocking(rawUri)
+    }
+
+    fun resolveOnlineOnlyBlocking(rawUri: String): String {
         return when {
             rawUri.startsWith("audius://track/") -> {
                 val trackId = rawUri.removePrefix("audius://track/").trim()

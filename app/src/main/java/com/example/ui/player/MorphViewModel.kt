@@ -10,6 +10,7 @@ import com.example.data.providers.ProviderResult
 import com.example.data.settings.StoredEchoPrefs
 import com.example.domain.models.AlbumDetail
 import com.example.domain.models.AlbumSummary
+import com.example.domain.models.AppLibraryMode
 import com.example.domain.models.ArtistDetail
 import com.example.domain.models.ArtistSummary
 import com.example.domain.models.AudioQuality
@@ -21,6 +22,7 @@ import com.example.domain.models.LyricsData
 import com.example.domain.models.MusicCollection
 import com.example.domain.models.MusicProviderInfo
 import com.example.domain.models.MusicSourceState
+import com.example.domain.models.OnlineBrowseTab
 import com.example.domain.models.PlaybackState
 import com.example.domain.models.RepeatMode
 import com.example.domain.models.SearchSourceFilter
@@ -30,6 +32,7 @@ import com.example.domain.models.Song
 import com.example.domain.models.StreamingPreferences
 import com.example.domain.models.SubsonicServerConfig
 import com.example.domain.models.ThemeConfig
+import com.example.domain.models.TrackDownloadState
 import com.example.ui.overlays.EditableLayoutElement
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -64,6 +67,7 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
     private val playbackController = app.playbackController
     private val unifiedMusicRepository = app.unifiedMusicRepository
     private val lyricsRepository = app.lyricsRepository
+    private val trackDownloadManager = app.trackDownloadManager
 
     val activeTheme: StateFlow<ThemeConfig> = themeRepository.activeTheme
     val savedThemes: StateFlow<List<ThemeConfig>> = themeRepository.savedThemes
@@ -75,6 +79,11 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val remoteTracks: StateFlow<List<Song>> = unifiedMusicRepository.remoteTracks
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val downloadStates: StateFlow<Map<String, TrackDownloadState>> = trackDownloadManager.downloadStates
+    val downloadedSongs: StateFlow<List<Song>> = trackDownloadManager.downloadedSongs
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    private val _downloadedTotalBytes = MutableStateFlow(0L)
+    val downloadedTotalBytes: StateFlow<Long> = _downloadedTotalBytes.asStateFlow()
     val favoriteSongIds: StateFlow<Set<String>> = settingsDataStore.favoriteSongIds
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
     val echoPrefs: StateFlow<StoredEchoPrefs> = settingsDataStore.echoPrefs
@@ -246,6 +255,53 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
     private val _lyricsTargetSong = MutableStateFlow<Song?>(null)
     val lyricsTargetSong: StateFlow<Song?> = _lyricsTargetSong.asStateFlow()
 
+    // Separate Local vs Online screens
+    private val _libraryMode = MutableStateFlow(AppLibraryMode.LOCAL)
+    val libraryMode: StateFlow<AppLibraryMode> = _libraryMode.asStateFlow()
+
+    private val _onlineBrowseTab = MutableStateFlow(OnlineBrowseTab.DISCOVER)
+    val onlineBrowseTab: StateFlow<OnlineBrowseTab> = _onlineBrowseTab.asStateFlow()
+
+    private val _onlineCarouselQuery = MutableStateFlow("")
+    val onlineCarouselQuery: StateFlow<String> = _onlineCarouselQuery.asStateFlow()
+
+    private val _onlineFocusedIndex = MutableStateFlow(0)
+    val onlineFocusedIndex: StateFlow<Int> = _onlineFocusedIndex.asStateFlow()
+
+    private val _isLoadingTrending = MutableStateFlow(false)
+    val isLoadingTrending: StateFlow<Boolean> = _isLoadingTrending.asStateFlow()
+
+    private val _trendingErrorMessage = MutableStateFlow<String?>(null)
+    val trendingErrorMessage: StateFlow<String?> = _trendingErrorMessage.asStateFlow()
+
+    private val _onlineCarouselSearchTracks = MutableStateFlow<List<Song>>(emptyList())
+    private val _isSearchingOnlineCarousel = MutableStateFlow(false)
+    private val _onlineCarouselSearchError = MutableStateFlow<String?>(null)
+    private val _onlineCarouselHasMore = MutableStateFlow(false)
+    val onlineCarouselHasMore: StateFlow<Boolean> = _onlineCarouselHasMore.asStateFlow()
+
+    val isOnlineCarouselLoading: StateFlow<Boolean> = combine(
+        _isLoadingTrending,
+        _isSearchingOnlineCarousel,
+        _onlineCarouselQuery,
+        _onlineBrowseTab
+    ) { trendingLoad, searchLoad, query, tab ->
+        if (tab == OnlineBrowseTab.OFFLINE) false
+        else if (query.isBlank()) trendingLoad
+        else searchLoad
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val onlineCarouselError: StateFlow<String?> = combine(
+        _trendingErrorMessage,
+        _onlineCarouselSearchError,
+        _onlineCarouselQuery,
+        _onlineBrowseTab
+    ) { trendingErr, searchErr, query, tab ->
+        if (tab == OnlineBrowseTab.OFFLINE) null
+        else if (query.isBlank()) trendingErr
+        else searchErr
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
     // Settings — Music sources & cache
     private val _subsonicConfig = MutableStateFlow(unifiedMusicRepository.getSubsonicConfig())
     val subsonicConfig: StateFlow<SubsonicServerConfig> = _subsonicConfig.asStateFlow()
@@ -300,8 +356,52 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val focusedSong: StateFlow<Song?> = combine(displayedCarouselSongs, focusedIndex) { songs, index ->
-        songs.getOrNull(index)
+    val onlineCarouselTracks: StateFlow<List<Song>> = combine(
+        onlineBrowseTab,
+        onlineCarouselQuery,
+        _trendingTracks,
+        _onlineCarouselSearchTracks,
+        downloadedSongs,
+        playbackState
+    ) { args ->
+        @Suppress("UNCHECKED_CAST")
+        val tab = args[0] as OnlineBrowseTab
+        val rawQuery = args[1] as String
+        @Suppress("UNCHECKED_CAST")
+        val trending = args[2] as List<Song>
+        @Suppress("UNCHECKED_CAST")
+        val searched = args[3] as List<Song>
+        @Suppress("UNCHECKED_CAST")
+        val downloads = args[4] as List<Song>
+        val pState = args[5] as PlaybackState
+
+        val normalizedQuery = SearchQueryNormalizer.normalizeForMatching(rawQuery)
+        when (tab) {
+            OnlineBrowseTab.OFFLINE -> {
+                if (normalizedQuery.isEmpty()) downloads
+                else downloads.filter { SearchQueryNormalizer.matchesSong(it, rawQuery) }
+            }
+            OnlineBrowseTab.DISCOVER -> {
+                val base = if (normalizedQuery.isEmpty()) trending else searched
+                val playing = pState.currentSong
+                if (playing != null && playing.isRemote && normalizedQuery.isEmpty() && base.none { it.id == playing.id }) {
+                    listOf(playing) + base
+                } else {
+                    base
+                }
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val focusedSong: StateFlow<Song?> = combine(
+        displayedCarouselSongs,
+        focusedIndex,
+        onlineCarouselTracks,
+        onlineFocusedIndex,
+        libraryMode
+    ) { localSongs, localIdx, onlineSongs, onlineIdx, mode ->
+        if (mode == AppLibraryMode.ONLINE) onlineSongs.getOrNull(onlineIdx)
+        else localSongs.getOrNull(localIdx)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     private var lastSyncedPlayingSongId: String? = null
@@ -310,6 +410,9 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
     private var hasRestoredBrowseSource = false
     private var cueJob: Job? = null
     private var onlineSearchJob: Job? = null
+    private var onlineCarouselSearchJob: Job? = null
+    private var onlineCarouselSearchOffset: Int = 0
+    private var lastOnlineCarouselQuery: String = ""
     private var onlineSearchOffset: Int = 0
     private var lastOnlineQuery: String = ""
     private var lyricsJob: Job? = null
@@ -459,9 +562,212 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
+        // Sync online carousel focus smoothly when playing online songs skip next/previous
+        viewModelScope.launch {
+            combine(playbackState, onlineCarouselTracks) { pState, onlineList ->
+                pState.currentSong?.id to onlineList
+            }.collect { (playingId, onlineList) ->
+                if (playingId != null && _libraryMode.value == AppLibraryMode.ONLINE && !_isCarouselDragging.value) {
+                    val idx = onlineList.indexOfFirst { it.id == playingId }
+                    if (idx >= 0 && idx != _onlineFocusedIndex.value && playbackState.value.activePlaybackCollectionId?.startsWith("online_") == true) {
+                        _onlineFocusedIndex.value = idx
+                    }
+                }
+            }
+        }
+
         // Reconcile persisted music folder on app launch
         viewModelScope.launch {
             musicRepository.reconcileOnLaunch()
+        }
+    }
+
+    // ---- Local / Online Screen Switching & Online Card Carousel ----
+
+    fun selectLibraryMode(mode: AppLibraryMode) {
+        if (_libraryMode.value == mode) return
+        _libraryMode.value = mode
+        if (mode == AppLibraryMode.ONLINE) {
+            loadTrendingIfNeeded()
+        }
+    }
+
+    fun handleOnlineBackPress(): Boolean {
+        if (_libraryMode.value != AppLibraryMode.ONLINE) return false
+        if (_onlineCarouselQuery.value.isNotEmpty()) {
+            clearOnlineCarouselSearch()
+            return true
+        }
+        _libraryMode.value = AppLibraryMode.LOCAL
+        return true
+    }
+
+    fun selectOnlineTab(tab: OnlineBrowseTab) {
+        if (_onlineBrowseTab.value == tab) return
+        _onlineBrowseTab.value = tab
+        _onlineFocusedIndex.value = 0
+        if (tab == OnlineBrowseTab.DISCOVER && _onlineCarouselQuery.value.isBlank()) {
+            loadTrendingIfNeeded()
+        }
+    }
+
+    fun updateOnlineCarouselQuery(query: String) {
+        _onlineCarouselQuery.value = query
+        onlineCarouselSearchJob?.cancel()
+        if (_onlineBrowseTab.value == OnlineBrowseTab.OFFLINE) {
+            _onlineFocusedIndex.value = 0
+            return
+        }
+        val trimmed = SearchQueryNormalizer.normalizeForApi(query)
+        if (trimmed.length < 2) {
+            _onlineCarouselSearchTracks.value = emptyList()
+            _onlineCarouselSearchError.value = null
+            _onlineCarouselHasMore.value = false
+            _isSearchingOnlineCarousel.value = false
+            onlineCarouselSearchOffset = 0
+            lastOnlineCarouselQuery = ""
+            _onlineFocusedIndex.value = 0
+            return
+        }
+        onlineCarouselSearchJob = viewModelScope.launch {
+            delay(350L)
+            executeOnlineCarouselSearch(trimmed, offset = 0, append = false)
+        }
+    }
+
+    fun submitOnlineCarouselSearch(query: String) {
+        val trimmed = SearchQueryNormalizer.normalizeForApi(query)
+        if (trimmed.isEmpty()) return
+        if (_onlineBrowseTab.value == OnlineBrowseTab.OFFLINE) return
+        viewModelScope.launch {
+            unifiedMusicRepository.recordSearchQuery(trimmed)
+        }
+        if (trimmed.length >= 2) {
+            onlineCarouselSearchJob?.cancel()
+            onlineCarouselSearchJob = viewModelScope.launch {
+                executeOnlineCarouselSearch(trimmed, offset = 0, append = false)
+            }
+        }
+    }
+
+    fun clearOnlineCarouselSearch() {
+        onlineCarouselSearchJob?.cancel()
+        _onlineCarouselQuery.value = ""
+        _onlineCarouselSearchTracks.value = emptyList()
+        _onlineCarouselSearchError.value = null
+        _onlineCarouselHasMore.value = false
+        _isSearchingOnlineCarousel.value = false
+        onlineCarouselSearchOffset = 0
+        lastOnlineCarouselQuery = ""
+        _onlineFocusedIndex.value = 0
+    }
+
+    fun retryOnlineCarousel() {
+        val trimmed = SearchQueryNormalizer.normalizeForApi(_onlineCarouselQuery.value)
+        if (trimmed.length < 2) {
+            loadTrendingIfNeeded(force = true)
+            return
+        }
+        onlineCarouselSearchJob?.cancel()
+        onlineCarouselSearchJob = viewModelScope.launch {
+            executeOnlineCarouselSearch(trimmed, offset = 0, append = false)
+        }
+    }
+
+    fun loadMoreOnlineCarousel() {
+        if (_isSearchingOnlineCarousel.value || !_onlineCarouselHasMore.value || lastOnlineCarouselQuery.isBlank()) return
+        onlineCarouselSearchJob?.cancel()
+        onlineCarouselSearchJob = viewModelScope.launch {
+            executeOnlineCarouselSearch(lastOnlineCarouselQuery, offset = onlineCarouselSearchOffset, append = true)
+        }
+    }
+
+    private suspend fun executeOnlineCarouselSearch(query: String, offset: Int, append: Boolean) {
+        _isSearchingOnlineCarousel.value = true
+        if (!append) _onlineCarouselSearchError.value = null
+        val res = unifiedMusicRepository.searchOnline(
+            query = query,
+            offset = offset,
+            limit = 20,
+            prefs = streamingPrefs.value
+        )
+        _isSearchingOnlineCarousel.value = false
+        lastOnlineCarouselQuery = query
+        onlineCarouselSearchOffset = res.nextOffset
+        _onlineCarouselHasMore.value = res.hasMoreOnline
+        _onlineCarouselSearchError.value = res.errorMessage
+        if (append) {
+            _onlineCarouselSearchTracks.value = (_onlineCarouselSearchTracks.value + res.tracks).distinctBy { it.id }
+        } else {
+            _onlineCarouselSearchTracks.value = res.tracks
+            _onlineFocusedIndex.value = 0
+        }
+    }
+
+    fun onOnlineFocusedIndexChanged(index: Int) {
+        val list = onlineCarouselTracks.value
+        if (list.isEmpty()) return
+        _onlineFocusedIndex.value = index.coerceIn(0, list.lastIndex)
+    }
+
+    fun onOnlineCardTapped(index: Int) {
+        val list = onlineCarouselTracks.value
+        val tapped = list.getOrNull(index) ?: return
+        val playing = playbackState.value
+        if (playing.currentSong?.id == tapped.id && playing.activePlaybackCollectionId?.startsWith("online_") == true) {
+            playbackController.togglePlayPause()
+            return
+        }
+        val tab = _onlineBrowseTab.value
+        val contextId = when {
+            tab == OnlineBrowseTab.OFFLINE -> "online_offline"
+            _onlineCarouselQuery.value.isNotBlank() -> "online_search"
+            else -> "online_discover"
+        }
+        val contextLabel = when {
+            tab == OnlineBrowseTab.OFFLINE -> "Offline"
+            _onlineCarouselQuery.value.isNotBlank() -> "Online search"
+            else -> tapped.sourceBadgeLabel
+        }
+        viewModelScope.launch {
+            if (tapped.isRemote) unifiedMusicRepository.persistRemoteTracks(list)
+            playbackController.playFromCollection(
+                collectionId = contextId,
+                collectionName = contextLabel,
+                songs = list,
+                startIndex = index,
+                persistCollectionId = false
+            )
+        }
+        val q = _onlineCarouselQuery.value.trim()
+        if (q.length >= 2) {
+            viewModelScope.launch { unifiedMusicRepository.recordSearchQuery(q) }
+        }
+    }
+
+    // ---- Offline Download Actions ----
+
+    fun downloadTrack(song: Song) {
+        if (!song.isRemote) return
+        trackDownloadManager.downloadTrack(song)
+        showPlaybackCue("Downloading ${song.title}…")
+    }
+
+    fun cancelDownload(trackId: String) {
+        trackDownloadManager.cancelDownload(trackId)
+        showPlaybackCue("Download canceled")
+    }
+
+    fun removeDownload(trackId: String) {
+        trackDownloadManager.removeDownload(trackId)
+        showPlaybackCue("Removed offline download")
+    }
+
+    fun removeAllDownloads() {
+        viewModelScope.launch {
+            trackDownloadManager.removeAllDownloads()
+            _downloadedTotalBytes.value = 0L
+            showPlaybackCue("Removed all offline downloads")
         }
     }
 
@@ -553,7 +859,22 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onPlaybackBarTapped() {
         val playing = playbackState.value
-        val playingId = playing.currentSong?.id ?: return
+        val current = playing.currentSong ?: return
+        val playingId = current.id
+        if (current.isRemote) {
+            _libraryMode.value = AppLibraryMode.ONLINE
+            val onlineList = onlineCarouselTracks.value
+            val idx = onlineList.indexOfFirst { it.id == playingId }
+            if (idx >= 0) {
+                _onlineFocusedIndex.value = idx
+            } else {
+                _onlineBrowseTab.value = OnlineBrowseTab.DISCOVER
+                _onlineCarouselQuery.value = ""
+                _onlineFocusedIndex.value = 0
+            }
+            return
+        }
+        _libraryMode.value = AppLibraryMode.LOCAL
         val activeColId = playing.activePlaybackCollectionId
         if (!isBrowseSameAsPlayback(activeColId)) {
             if (activeColId == null) {
@@ -1233,20 +1554,29 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun loadTrendingIfNeeded(force: Boolean = false) {
         val prefs = streamingPrefs.value
-        if (!prefs.showDiscoverySuggestions || !prefs.audiusEnabled) {
+        if (!prefs.audiusEnabled) {
             _trendingTracks.value = emptyList()
+            _trendingErrorMessage.value = "Online catalog is turned off in Settings."
+            _isLoadingTrending.value = false
             return
         }
         if (!force && _trendingTracks.value.isNotEmpty()) return
+        _isLoadingTrending.value = true
+        _trendingErrorMessage.value = null
         viewModelScope.launch {
-            when (val res = unifiedMusicRepository.getTrendingOnline(limit = 16)) {
-                is ProviderResult.Success -> _trendingTracks.value = res.value
+            when (val res = unifiedMusicRepository.getTrendingOnline(limit = 18)) {
+                is ProviderResult.Success -> {
+                    _trendingTracks.value = res.value
+                    _trendingErrorMessage.value = if (res.value.isEmpty()) "No online suggestions available right now." else null
+                }
                 is ProviderResult.Error -> {
+                    _trendingErrorMessage.value = res.failure.userMessage
                     if (_searchQuery.value.isBlank() && _searchSourceFilter.value == SearchSourceFilter.ONLINE) {
                         _onlineErrorMessage.value = res.failure.userMessage
                     }
                 }
             }
+            _isLoadingTrending.value = false
         }
     }
 
@@ -1290,6 +1620,11 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
                 if (none { it.id == song.id }) add(song)
             }.distinctBy { it.id }
             val startIndex = contextTracks.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+            _libraryMode.value = AppLibraryMode.ONLINE
+            _onlineBrowseTab.value = OnlineBrowseTab.DISCOVER
+            _onlineCarouselSearchTracks.value = contextTracks
+            _onlineCarouselQuery.value = _searchQuery.value
+            _onlineFocusedIndex.value = startIndex
             viewModelScope.launch {
                 unifiedMusicRepository.persistRemoteTrack(song)
                 playbackController.playFromCollection(
@@ -1305,7 +1640,10 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
                 viewModelScope.launch { unifiedMusicRepository.recordSearchQuery(q) }
             }
             closeSearch()
-            showPlaybackCue("Streaming from ${song.sourceBadgeLabel}")
+            showPlaybackCue(
+                if (trackDownloadManager.isDownloaded(song.id)) "Playing offline copy"
+                else "Streaming from ${song.sourceBadgeLabel}"
+            )
             return
         }
 
@@ -1546,6 +1884,7 @@ class MorphViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshCacheUsage() {
         viewModelScope.launch {
             _cacheUsage.value = unifiedMusicRepository.getCacheUsage()
+            _downloadedTotalBytes.value = trackDownloadManager.getTotalDownloadedBytes()
         }
     }
 
